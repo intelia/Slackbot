@@ -10,6 +10,7 @@ const {
   isLastDayOfLagosMonth,
   getMetaValue,
   setMetaValue,
+  isIouChannel,
 } = require('../data/db');
 const { buildDailyReportBlocks, buildTerminalDailySummaryBlocks, buildWeeklyReportBlocks, buildMonthlyReportBlocks } = require('./blocks');
 const { clearExpiredPendingOrders } = require('./handlers');
@@ -149,7 +150,7 @@ function _resolveTargets(allOrders) {
   const byChannel = new Map();
   for (const order of allOrders) {
     const ch = order._channelId;
-    if (!ch) continue;
+    if (!ch || isIouChannel(ch)) continue; // IOU gets its own /iou-summary + month-end reminder, not the general report
     if (!byChannel.has(ch)) byChannel.set(ch, []);
     byChannel.get(ch).push(order);
   }
@@ -157,7 +158,7 @@ function _resolveTargets(allOrders) {
   // only falling back to it when zero order-channels are found — so an explicitly
   // configured channel always gets the report even if channel-derived targets misfire.
   const envChannels = (process.env.NOTIFY_CHANNELS || '').split(',').map(s => s.trim()).filter(Boolean);
-  const targets = Array.from(new Set([...byChannel.keys(), ...envChannels]));
+  const targets = Array.from(new Set([...byChannel.keys(), ...envChannels])).filter(ch => !isIouChannel(ch));
   return { byChannel, targets };
 }
 
