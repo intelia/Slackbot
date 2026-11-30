@@ -25,10 +25,18 @@ const APP_MANAGER_USER_IDS = new Set([
 const EXTERNAL_ORDERS_CHANNEL_ID = "C090YLGQLKE";
 const EXTERNAL_ORDERS_POLL_INTERVAL_MS = 60 * 1000;
 
+// Who can mark an IOU order/employee/month as settled — a finance/HR group,
+// distinct from MANAGER_USER_IDS (order-ops) and APP_MANAGER_USER_IDS
+// (bot/infra) since settling a debt is neither of those.
+const IOU_MANAGER_USER_IDS = new Set([
+  "U09L9PHUPSM",
+]);
+
 module.exports = {
   PAYMENT_ADJUSTMENT_LIMIT,
   MANAGER_USER_IDS,
   APP_MANAGER_USER_IDS,
   EXTERNAL_ORDERS_CHANNEL_ID,
   EXTERNAL_ORDERS_POLL_INTERVAL_MS,
+  IOU_MANAGER_USER_IDS,
 };

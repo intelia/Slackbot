@@ -390,6 +390,7 @@ async function fetchTerminalDailySummary(startDate, endDate, ctx = {}) {
 }
 
 module.exports = {
+  formatPhone,
   pushToZupa,
   buildZupaPayload,
   pushModification,

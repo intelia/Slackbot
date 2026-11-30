@@ -53,6 +53,31 @@ db.exec(`
     platform     TEXT,
     posted_at    INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS iou_channels (
+    channel_id   TEXT PRIMARY KEY,
+    channel_name TEXT,
+    set_by       TEXT,
+    updated_at   INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS iou_users (
+    phone      TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS ious (
+    id               TEXT PRIMARY KEY,
+    phone            TEXT NOT NULL,
+    employee_name    TEXT NOT NULL,
+    channel_id       TEXT NOT NULL,
+    ts               TEXT NOT NULL,
+    order_number     TEXT,
+    client_reference TEXT,
+    amount           REAL NOT NULL,
+    created_at       INTEGER NOT NULL,
+    settled          INTEGER NOT NULL DEFAULT 0,
+    settled_at       INTEGER,
+    settled_by       TEXT
+  );
   CREATE TABLE IF NOT EXISTS shared_payment_candidates (
     channel_ts      TEXT PRIMARY KEY,
     channel_id      TEXT NOT NULL,
@@ -131,6 +156,20 @@ function lagosMonthBounds() {
   return {
     startMs: Date.UTC(year, month, 1)     - LAGOS_OFFSET_MS,
     endMs:   Date.UTC(year, month + 1, 1) - LAGOS_OFFSET_MS,
+  };
+}
+
+// Month bounds for the Lagos-local month `monthsOffset` away from the
+// current one (0 = this month, -1 = last month, 1 = next month, ...) — lets
+// a modal page back/forward through months independent of "now" at click time.
+function lagosMonthBoundsForOffset(monthsOffset = 0) {
+  const { startMs: todayStart } = lagosDateBounds(0);
+  const lagosDate = new Date(todayStart + LAGOS_OFFSET_MS);
+  const year = lagosDate.getUTCFullYear();
+  const month = lagosDate.getUTCMonth() + monthsOffset;
+  return {
+    startMs: Date.UTC(year, month, 1) - LAGOS_OFFSET_MS,
+    endMs: Date.UTC(year, month + 1, 1) - LAGOS_OFFSET_MS,
   };
 }
 
@@ -344,6 +383,84 @@ function getAllNoPaymentChannels() {
   return db.prepare('SELECT * FROM no_payment_channels ORDER BY updated_at DESC').all();
 }
 
+// ── IOU channels (staff buy on credit, repaid from payroll) ─────────────────
+// A dedicated channel where every confirmed order is tagged order.isIou —
+// same payment-exemption as a no-payment channel, plus debt tracking (see
+// the `ious`/`iou_users` tables below). Seeded via scripts/seed-iou-channel.js,
+// same deliberately-not-a-slash-command pattern as no_payment_channels.
+
+function setIouChannel(channelId, channelName, setBy) {
+  db.prepare(
+    'INSERT OR REPLACE INTO iou_channels (channel_id, channel_name, set_by, updated_at) VALUES (?, ?, ?, ?)'
+  ).run(channelId, channelName || null, setBy || null, Date.now());
+}
+
+function removeIouChannel(channelId) {
+  return db.prepare('DELETE FROM iou_channels WHERE channel_id = ?').run(channelId).changes;
+}
+
+function isIouChannel(channelId) {
+  if (!channelId) return false;
+  return !!db.prepare('SELECT 1 FROM iou_channels WHERE channel_id = ?').get(channelId);
+}
+
+function getAllIouChannels() {
+  return db.prepare('SELECT * FROM iou_channels ORDER BY updated_at DESC').all();
+}
+
+// Phone → name registry, populated lazily. The name is set once, the first
+// time a phone number is seen in an IOU channel, and never overwritten by a
+// later order under the same phone (deliberate — a bad paste shouldn't be
+// able to silently rename someone's payroll record).
+function getOrCreateIouUser(phone, fallbackName) {
+  const existing = db.prepare('SELECT * FROM iou_users WHERE phone = ?').get(phone);
+  if (existing) return existing;
+  const name = (fallbackName || '').trim() || phone;
+  db.prepare('INSERT INTO iou_users (phone, name, created_at) VALUES (?, ?, ?)').run(phone, name, Date.now());
+  return { phone, name, created_at: Date.now() };
+}
+
+// One row per IOU order — shaped like a payment receipt. `id` is also sent
+// to Zupa as the order's own paymentReference (see src/zupa.js), so the
+// order shows up as matched/paid in Zupa's own reporting — the debt itself
+// (has it actually been repaid via payroll) is tracked here, not there.
+function recordIou({ id, phone, employeeName, channelId, ts, orderNumber, clientReference, amount }) {
+  db.prepare(`
+    INSERT INTO ious (id, phone, employee_name, channel_id, ts, order_number, client_reference, amount, created_at, settled)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(id, phone, employeeName, channelId, ts, orderNumber || null, clientReference || null, amount, Date.now());
+}
+
+function getIousForPeriod(startMs, endMs) {
+  return db.prepare('SELECT * FROM ious WHERE created_at >= ? AND created_at < ? ORDER BY created_at ASC').all(startMs, endMs);
+}
+
+function markIouSettled(id, settledBy) {
+  return db.prepare('UPDATE ious SET settled = 1, settled_at = ?, settled_by = ? WHERE id = ?').run(Date.now(), settledBy || null, id).changes;
+}
+
+function markIouUnsettled(id) {
+  return db.prepare('UPDATE ious SET settled = 0, settled_at = NULL, settled_by = NULL WHERE id = ?').run(id).changes;
+}
+
+// Bulk-settles every still-outstanding IOU for one phone number within a
+// period (used by "Mark Employee Paid"). Returns the number of rows changed.
+function markIouSettledForPhoneInPeriod(phone, startMs, endMs, settledBy) {
+  return db.prepare(`
+    UPDATE ious SET settled = 1, settled_at = ?, settled_by = ?
+    WHERE phone = ? AND created_at >= ? AND created_at < ? AND settled = 0
+  `).run(Date.now(), settledBy || null, phone, startMs, endMs).changes;
+}
+
+// Bulk-settles every still-outstanding IOU within a period (used by "Mark
+// Entire Month Paid"). Returns the number of rows changed.
+function markIouSettledForPeriod(startMs, endMs, settledBy) {
+  return db.prepare(`
+    UPDATE ious SET settled = 1, settled_at = ?, settled_by = ?
+    WHERE created_at >= ? AND created_at < ? AND settled = 0
+  `).run(Date.now(), settledBy || null, startMs, endMs).changes;
+}
+
 // ── External order notifications (storefront / WhatsApp, dedup cache) ───────
 // Prevents re-posting the same zupa-api order when a poll's lookback window
 // overlaps the previous one (see src/slack/external-orders.js).
@@ -407,7 +524,7 @@ module.exports = {
   findDuplicate, recordOrder,
   saveConfirmedOrder, getConfirmedOrder, getConfirmedOrderRow, getConfirmedOrderRowByOrderNumber, updateConfirmedOrder,
   getDailySummary, getAllOrdersToday, getOrdersForPeriod, getOtpOverridesForPeriod,
-  lagosDateBounds, lagosWeekBounds, lagosMonthBounds, lagosDateBoundsForDate, isLastDayOfLagosMonth,
+  lagosDateBounds, lagosWeekBounds, lagosMonthBounds, lagosMonthBoundsForOffset, lagosDateBoundsForDate, isLastDayOfLagosMonth,
   savePendingOrder, deletePendingOrder, getAllPendingOrders, clearAllPendingOrders,
   getMetaValue, setMetaValue,
   setCsrInitial, getCsrByInitial, getAllCsrInitials,
@@ -416,4 +533,7 @@ module.exports = {
   getSharedPaymentCandidate, getAllSharedPaymentCandidates,
   setNoPaymentChannel, removeNoPaymentChannel, isNoPaymentChannel, getAllNoPaymentChannels,
   wasExternalOrderNotified, markExternalOrderNotified, pruneOldNotifiedExternalOrders,
+  setIouChannel, removeIouChannel, isIouChannel, getAllIouChannels,
+  getOrCreateIouUser, recordIou, getIousForPeriod,
+  markIouSettled, markIouUnsettled, markIouSettledForPhoneInPeriod, markIouSettledForPeriod,
 };

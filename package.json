@@ -1,6 +1,6 @@
 {
   "name": "zupa-order",
-  "version": "1.25.1",
+  "version": "1.26.0",
   "description": "AI order parser for Gourmet Twist — WhatsApp/IG DM to Zupa via Slack",
   "license": "ISC",
   "type": "commonjs",
@@ -9,6 +9,7 @@
     "clean-data": "node scripts/clean-data.js",
     "dump-data": "node scripts/dump-data.js",
     "seed-no-payment-channel": "node scripts/seed-no-payment-channel.js",
+    "seed-iou-channel": "node scripts/seed-iou-channel.js",
     "start": "node app.js",
     "dev": "NODE_OPTIONS=\"--dns-result-order=ipv4first --no-network-family-autoselection\" node --watch app.js"
   },

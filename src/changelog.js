@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.26.0",
+    notes: [
+      "Added IOU support: staff can buy on credit through a dedicated channel, repaid from payroll at month end. Run /iou-summary to see each month's overview, per-person totals, and order-level detail, with Mark Paid at every level",
+    ],
+  },
+  {
     version: "1.25.1",
     notes: [
       "Fixed the flash delivery discount (₦6,000 off delivery on carts over ₦10,000) not applying when picking a zone from the zone picker, or when modifying a confirmed order's zone — it now always applies automatically wherever a delivery fee is set, and payment verification uses the discounted total",

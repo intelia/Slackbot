@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require("crypto");
 const { parse } = require("../parser/index");
 const {
   matchProduct,
@@ -23,6 +24,7 @@ const {
   confirmReceiptMatch,
   confirmManualMatch,
   authorizeOtpOverride,
+  formatPhone,
 } = require("../zupa");
 const {
   findDuplicate,
@@ -56,6 +58,9 @@ const {
   getSharedPaymentCandidate,
   getAllSharedPaymentCandidates,
   isNoPaymentChannel,
+  isIouChannel,
+  getOrCreateIouUser,
+  recordIou,
 } = require("../data/db");
 const { parseModification } = require("../parser/mod-segmenter");
 const { forceRefresh } = require("../data/loader");
@@ -203,7 +208,10 @@ function _buildClientRefLookup(orders) {
 // payment verification (and therefore OTP) entirely for a channel marked
 // exempt via /set-no-payment-channel, so it can always be confirmed.
 function initPaymentStatus(order, channelId) {
-  if (isNoPaymentChannel(channelId)) {
+  if (isIouChannel(channelId)) {
+    order.paymentExempt = true;
+    order.isIou = true;
+  } else if (isNoPaymentChannel(channelId)) {
     order.paymentExempt = true;
   } else {
     order.paymentStatus = "verifying";
@@ -893,6 +901,19 @@ async function executePush(order, confirmedBy, channelId, ts, client, threadTs =
     ],
   });
 
+  // IOU orders: generate a receipt-like reference up front and send it as
+  // the order's own paymentReference, so Zupa sees it as matched/paid — the
+  // actual debt (has it been repaid via payroll) is tracked only here, in
+  // `ious`, keyed by this same id.
+  let iouPending = null;
+  if (order.isIou) {
+    const phone = formatPhone(order.customer?.phone);
+    const { name: employeeName } = getOrCreateIouUser(phone, order.customer?.name);
+    const iouId = `IOU-${crypto.randomBytes(4).toString("hex")}`;
+    order.paymentData = { ...(order.paymentData || {}), transactionRef: iouId };
+    iouPending = { id: iouId, phone, employeeName };
+  }
+
   let pushResult;
   try {
     pushResult = await pushToZupa(order, confirmedBy);
@@ -913,6 +934,20 @@ async function executePush(order, confirmedBy, channelId, ts, client, threadTs =
     pushResult.orderNumber,
     order.customer?.name,
   );
+
+  if (iouPending) {
+    recordIou({
+      id: iouPending.id,
+      phone: iouPending.phone,
+      employeeName: iouPending.employeeName,
+      channelId,
+      ts: order.slackRootTs || ts,
+      orderNumber: pushResult.orderNumber,
+      clientReference: order.clientReference,
+      amount: order.orderTotal,
+    });
+    order.iou = { id: iouPending.id, phone: iouPending.phone, employeeName: iouPending.employeeName };
+  }
   // For mention-based orders, save under the thread root ts (the @mention ts)
   // so that thread replies can look it up via event.thread_ts.
   // For /parse-order, ts IS the root message, so slackRootTs is not set.
@@ -963,6 +998,11 @@ async function handleConfirmOrder({ ack, body, action, client }) {
       reasons.push(`${unresolvedItems.length} unresolved item(s)`);
     if (zoneUnresolved) reasons.push("delivery zone not set");
     await ephem(client, { channel: channelId, user: body.user.id, threadTs, text: `⚠️ Cannot confirm yet: ${reasons.join(", ")}. Please resolve these first.` });
+    return;
+  }
+
+  if (order.isIou && !formatPhone(order.customer?.phone)) {
+    await ephem(client, { channel: channelId, user: body.user.id, threadTs, text: "⚠️ This is an IOU order but no phone number was found — add the customer's phone number before confirming so the debt is attributed to the right person." });
     return;
   }
 

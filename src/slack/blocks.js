@@ -362,7 +362,9 @@ function buildReviewOrderBlocks(order, editingItemIndex = null) {
       ? `  _(receipt name: *${order.receiptName}*)_`
       : "";
     let paymentText;
-    if (order.paymentExempt) {
+    if (order.isIou) {
+      paymentText = `🧾  *IOU* — settled via payroll, no payment needed now`;
+    } else if (order.paymentExempt) {
       paymentText = `🏷️  *No payment required* — exempt channel`;
     } else if (order.otpOverride) {
       const auth = order.otpAuthorizedBy ? `<@${order.otpAuthorizedBy}>` : "operator";
@@ -633,7 +635,9 @@ function buildConfirmationBlocks(order, orderNumber, confirmedBy) {
 
   // ── Payment verification line ─────────────────────────────────────────────
   let paymentLine = null;
-  if (order.paymentExempt) {
+  if (order.isIou && order.iou) {
+    paymentLine = `🧾  *IOU* — ${order.iou.employeeName}  ·  Ref: \`${order.iou.id}\`  ·  settles via payroll`;
+  } else if (order.paymentExempt) {
     paymentLine = `🏷️  *No payment required* — exempt channel`;
   } else if (order.otpOverride) {
     const auth = order.otpAuthorizedBy ? `<@${order.otpAuthorizedBy}>` : "operator";

@@ -3,6 +3,7 @@
 const { App } = require("@slack/bolt");
 const handlers = require("./handlers");
 const subscription = require("./subscription");
+const iou = require("./iou");
 
 function createApp() {
   const app = new App({
@@ -28,6 +29,7 @@ function createApp() {
   app.command("/set-branch", handlers.handleSetBranchCommand);
   app.command("/mark-recharged", subscription.handleMarkRechargedCommand);
   app.command("/subscription-status", subscription.handleSubscriptionStatusCommand);
+  app.command("/iou-summary", iou.handleIouSummaryCommand);
 
   // ── Events ──────────────────────────────────────────────────────────────────
   app.event("app_mention", handlers.handleMentionOrder);
@@ -138,6 +140,14 @@ function createApp() {
 
   // Cities browse (no-op ack — read-only modal)
   app.action("cities_search_select", handlers.handleCitiesSelect);
+
+  // IOU summary modal
+  app.action("iou_prev_month", iou.handleIouMonthNav);
+  app.action("iou_next_month", iou.handleIouMonthNav);
+  app.action("iou_view_employee", iou.handleIouViewEmployee);
+  app.action("iou_mark_month_paid", iou.handleIouMarkMonthPaid);
+  app.action("iou_mark_employee_paid", iou.handleIouMarkEmployeePaid);
+  app.action("iou_mark_order_paid", iou.handleIouMarkOrderPaid);
 
   return app;
 }
