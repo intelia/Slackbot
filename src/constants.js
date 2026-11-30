@@ -29,7 +29,8 @@ const EXTERNAL_ORDERS_POLL_INTERVAL_MS = 60 * 1000;
 // distinct from MANAGER_USER_IDS (order-ops) and APP_MANAGER_USER_IDS
 // (bot/infra) since settling a debt is neither of those.
 const IOU_MANAGER_USER_IDS = new Set([
-  "U09L9PHUPSM",
+  "U09L9PHUPSM", // Paul Augustine
+  "U0BA1L1SFEZ", // Adebayo Azeez
 ]);
 
 module.exports = {
