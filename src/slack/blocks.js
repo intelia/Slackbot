@@ -774,6 +774,24 @@ function buildExternalOrderBlocks(order) {
     text: { type: "mrkdwn", text: fulfillmentText },
   });
 
+  const lagosDateStr = (d) =>
+    new Date(d).toLocaleDateString("en-CA", { timeZone: "Africa/Lagos" }); // YYYY-MM-DD
+  const isForToday =
+    !order.deliveryDate || lagosDateStr(order.deliveryDate) === lagosDateStr(new Date());
+  const deliveryDateText = isForToday
+    ? "📅  *For today*"
+    : `⏳  *Scheduled* — ${new Date(order.deliveryDate).toLocaleDateString("en-NG", {
+        timeZone: "Africa/Lagos",
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      })}`;
+  blocks.push({
+    type: "context",
+    elements: [{ type: "mrkdwn", text: deliveryDateText }],
+  });
+
   blocks.push({ type: "divider" });
   blocks.push({ type: "section", text: { type: "mrkdwn", text: "*ITEMS*" } });
 
