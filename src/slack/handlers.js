@@ -57,7 +57,6 @@ const {
   removeSharedPaymentCandidate,
   getSharedPaymentCandidate,
   getAllSharedPaymentCandidates,
-  isNoPaymentChannel,
   isIouChannel,
   getOrCreateIouUser,
   recordIou,
@@ -205,14 +204,12 @@ function _buildClientRefLookup(orders) {
 }
 
 // Sets up an order's payment-verification state right after parsing — skips
-// payment verification (and therefore OTP) entirely for a channel marked
-// exempt via /set-no-payment-channel, so it can always be confirmed.
+// payment verification (and therefore OTP) entirely for a channel seeded via
+// scripts/seed-iou-channel.js, so it can always be confirmed.
 function initPaymentStatus(order, channelId) {
   if (isIouChannel(channelId)) {
     order.paymentExempt = true;
     order.isIou = true;
-  } else if (isNoPaymentChannel(channelId)) {
-    order.paymentExempt = true;
   } else {
     order.paymentStatus = "verifying";
   }
@@ -1008,7 +1005,7 @@ async function handleConfirmOrder({ ack, body, action, client }) {
 
   // ── Payment gate ────────────────────────────────────────────────────────────
   // OTP override set remotely (manager clicked Authorize in the Slack OTP notification),
-  // or the order was parsed in a channel marked exempt via /set-no-payment-channel,
+  // or the order was parsed in an IOU channel (scripts/seed-iou-channel.js),
   // both bypass all payment checks.
   if (order.otpOverride || order.paymentExempt) {
     await executePush(order, body.user.id, channelId, ts, client, threadTs);

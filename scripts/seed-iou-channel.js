@@ -2,13 +2,14 @@
 
 /**
  * Seeds (or removes) an IOU channel directly in the local DB — deliberately
- * not a runtime Slack command, same reasoning as seed-no-payment-channel.js:
- * which channel(s) treat every order as staff-credit-to-be-repaid-via-payroll
- * is a one-time setup decision, not something to toggle casually.
+ * not a runtime Slack command: which channel(s) treat every order as
+ * staff-credit-to-be-repaid-via-payroll is a one-time setup decision, not
+ * something to toggle casually. This is the only channel-exemption
+ * mechanism in the bot — there's no separate "no-payment channel" concept.
  *
  * Every order confirmed in a seeded channel is tagged order.isIou (skips
- * payment verification, same as a no-payment channel) and recorded in the
- * `ious` table, attributed to whoever's phone number placed it.
+ * payment verification and OTP entirely, and can always be confirmed) and
+ * recorded in the `ious` table, attributed to whoever's phone number placed it.
  *
  * Usage:
  *   npm run seed-iou-channel -- add <channelId> ["channel name"]

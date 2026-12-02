@@ -41,12 +41,6 @@ db.exec(`
     updated_at    INTEGER NOT NULL,
     PRIMARY KEY (slack_user_id, branch)
   );
-  CREATE TABLE IF NOT EXISTS no_payment_channels (
-    channel_id   TEXT PRIMARY KEY,
-    channel_name TEXT,
-    set_by       TEXT,
-    updated_at   INTEGER NOT NULL
-  );
   CREATE TABLE IF NOT EXISTS notified_external_orders (
     order_id     TEXT PRIMARY KEY,
     order_number TEXT,
@@ -358,36 +352,17 @@ function getAllUserBranches() {
   return db.prepare('SELECT slack_user_id, branch FROM user_branches ORDER BY slack_user_id ASC, branch ASC').all();
 }
 
-// ── No-payment channels (orders here skip payment verification + OTP) ──────
-// A dedicated channel (e.g. for orders known not to need online payment
-// matching) can be marked exempt — every order parsed there is tagged
-// order.paymentExempt and can always be confirmed, same as an OTP override
-// but without ever involving OTP or a payment search at all.
-
-function setNoPaymentChannel(channelId, channelName, setBy) {
-  db.prepare(
-    'INSERT OR REPLACE INTO no_payment_channels (channel_id, channel_name, set_by, updated_at) VALUES (?, ?, ?, ?)'
-  ).run(channelId, channelName || null, setBy || null, Date.now());
-}
-
-function removeNoPaymentChannel(channelId) {
-  return db.prepare('DELETE FROM no_payment_channels WHERE channel_id = ?').run(channelId).changes;
-}
-
-function isNoPaymentChannel(channelId) {
-  if (!channelId) return false;
-  return !!db.prepare('SELECT 1 FROM no_payment_channels WHERE channel_id = ?').get(channelId);
-}
-
-function getAllNoPaymentChannels() {
-  return db.prepare('SELECT * FROM no_payment_channels ORDER BY updated_at DESC').all();
-}
+// "No-payment channel" was an earlier, more generic name for what's now just
+// the IOU channel below — there was never a real use case for a channel that
+// skips payment but isn't IOU, so the two have been folded into one concept.
+// The no_payment_channels table itself is left as-is in existing databases
+// (nothing reads/writes it anymore) rather than dropped.
 
 // ── IOU channels (staff buy on credit, repaid from payroll) ─────────────────
 // A dedicated channel where every confirmed order is tagged order.isIou —
-// same payment-exemption as a no-payment channel, plus debt tracking (see
-// the `ious`/`iou_users` tables below). Seeded via scripts/seed-iou-channel.js,
-// same deliberately-not-a-slash-command pattern as no_payment_channels.
+// skips payment verification/OTP entirely, plus debt tracking (see the
+// `ious`/`iou_users` tables below). Seeded via scripts/seed-iou-channel.js,
+// deliberately not a runtime Slack command (see that script's own comment).
 
 function setIouChannel(channelId, channelName, setBy) {
   db.prepare(
@@ -531,7 +506,6 @@ module.exports = {
   addUserBranch, removeUserBranch, getUserBranches, getAllUserBranches,
   addSharedPaymentCandidate, removeSharedPaymentCandidate,
   getSharedPaymentCandidate, getAllSharedPaymentCandidates,
-  setNoPaymentChannel, removeNoPaymentChannel, isNoPaymentChannel, getAllNoPaymentChannels,
   wasExternalOrderNotified, markExternalOrderNotified, pruneOldNotifiedExternalOrders,
   setIouChannel, removeIouChannel, isIouChannel, getAllIouChannels,
   getOrCreateIouUser, recordIou, getIousForPeriod,
