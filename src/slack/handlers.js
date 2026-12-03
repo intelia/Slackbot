@@ -25,6 +25,8 @@ const {
   confirmManualMatch,
   authorizeOtpOverride,
   formatPhone,
+  fetchLoyaltyBalance,
+  fetchCouponInfo,
 } = require("../zupa");
 const {
   findDuplicate,
@@ -2976,6 +2978,98 @@ async function handleSetBranchCommand({ command, ack, respond }) {
   });
 }
 
+// ── /loyalty-balance command (check a customer's loyalty points by phone) ───
+
+async function handleLoyaltyBalanceCommand({ command, ack, respond }) {
+  await ack();
+  const rawPhone = (command.text || "").trim();
+
+  if (!rawPhone) {
+    await respond({
+      response_type: "ephemeral",
+      text: "Usage: `/loyalty-balance 09028920538`",
+    });
+    return;
+  }
+
+  const phone = formatPhone(rawPhone);
+
+  try {
+    const data = await fetchLoyaltyBalance(phone);
+
+    if (!data || !data.found) {
+      await respond({
+        response_type: "ephemeral",
+        text: `⚠️ No customer found for phone number *${phone}*.`,
+      });
+      return;
+    }
+
+    const value = data.available * (data.discountPerPoint || 0);
+    await respond({
+      response_type: "ephemeral",
+      text:
+        `*Loyalty balance for ${phone}:*\n` +
+        `• Points available: *${data.available}*\n` +
+        `• Discount per point: ₦${data.discountPerPoint}\n` +
+        `• Redeemable value: ₦${value.toLocaleString()}`,
+    });
+  } catch (err) {
+    console.error("[handleLoyaltyBalanceCommand]", err.message);
+    await respond({
+      response_type: "ephemeral",
+      text: "⚠️ Failed to look up loyalty balance. Please try again shortly.",
+    });
+  }
+}
+
+// ── /coupon-info command (check a coupon code's validity/discount) ─────────
+
+function formatCouponDiscount(discountType, discountValue) {
+  if (discountType === "percent") return `${discountValue}% off`;
+  if (discountType === "delivery-fee-off") return "Delivery fee waived";
+  return `₦${discountValue.toLocaleString()} off`;
+}
+
+async function handleCouponInfoCommand({ command, ack, respond }) {
+  await ack();
+  const code = (command.text || "").trim();
+
+  if (!code) {
+    await respond({
+      response_type: "ephemeral",
+      text: "Usage: `/coupon-info WELCOME10`",
+    });
+    return;
+  }
+
+  try {
+    const data = await fetchCouponInfo(code);
+
+    if (!data || !data.valid) {
+      await respond({
+        response_type: "ephemeral",
+        text: `⚠️ *${code}* — ${data?.reason || "Invalid coupon code"}.`,
+      });
+      return;
+    }
+
+    await respond({
+      response_type: "ephemeral",
+      text:
+        `*Coupon ${code}:*\n` +
+        `• Status: ✅ Valid\n` +
+        `• Discount: ${formatCouponDiscount(data.discountType, data.discountValue)}`,
+    });
+  } catch (err) {
+    console.error("[handleCouponInfoCommand]", err.message);
+    await respond({
+      response_type: "ephemeral",
+      text: "⚠️ Failed to look up coupon. Please try again shortly.",
+    });
+  }
+}
+
 async function handleRefreshProductsCommand({ command, ack, respond }) {
   await ack();
   try {
@@ -4175,6 +4269,8 @@ module.exports = {
   handleAmountAdjustSubmit,
   handleSetInitialCommand,
   handleSetBranchCommand,
+  handleLoyaltyBalanceCommand,
+  handleCouponInfoCommand,
   handleAvailabilityCommand,
   handleAvailabilitySearch,
   handleAvailabilityCopyProduct,

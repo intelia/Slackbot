@@ -389,6 +389,26 @@ async function fetchTerminalDailySummary(startDate, endDate, ctx = {}) {
   return result;
 }
 
+// phoneNumber: any local/international format — the API normalizes it the
+// same way formatPhone does before matching against stored customers.
+async function fetchLoyaltyBalance(phoneNumber) {
+  const endpoint = `customer-requests/stores/${SystemProducts.storeId}/whatsapp-agent/loyalty-points`;
+  const res = await SystemProducts.makeRequest({
+    endpoint,
+    query: { phoneNumber },
+  });
+  return res?.data;
+}
+
+async function fetchCouponInfo(code) {
+  const endpoint = `customer-requests/stores/${SystemProducts.storeId}/whatsapp-agent/coupon`;
+  const res = await SystemProducts.makeRequest({
+    endpoint,
+    query: { code },
+  });
+  return res?.data;
+}
+
 module.exports = {
   formatPhone,
   pushToZupa,
@@ -405,4 +425,6 @@ module.exports = {
   authorizeOtpOverride,
   fetchKitchenSummary,
   fetchTerminalDailySummary,
+  fetchLoyaltyBalance,
+  fetchCouponInfo,
 };

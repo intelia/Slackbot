@@ -4,6 +4,13 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.27.0",
+    notes: [
+      "Added /loyalty-balance <phone number> to check a customer's loyalty points balance and redeemable value",
+      "Added /coupon-info <code> to check a coupon code's validity and discount",
+    ],
+  },
+  {
     version: "1.26.0",
     notes: [
       "Added IOU support: staff can buy on credit through a dedicated channel, repaid from payroll at month end. Run /iou-summary to see each month's overview, per-person totals, and order-level detail, with Mark Paid at every level",

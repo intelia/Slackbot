@@ -27,6 +27,8 @@ function createApp() {
   app.command("/available", handlers.handleAvailabilityCommand);
   app.command("/set-initial", handlers.handleSetInitialCommand);
   app.command("/set-branch", handlers.handleSetBranchCommand);
+  app.command("/loyalty-balance", handlers.handleLoyaltyBalanceCommand);
+  app.command("/coupon-info", handlers.handleCouponInfoCommand);
   app.command("/mark-recharged", subscription.handleMarkRechargedCommand);
   app.command("/subscription-status", subscription.handleSubscriptionStatusCommand);
   app.command("/iou-summary", iou.handleIouSummaryCommand);
