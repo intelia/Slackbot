@@ -27,6 +27,7 @@ const {
   formatPhone,
   fetchLoyaltyBalance,
   fetchCouponInfo,
+  fetchActivePromotion,
 } = require("../zupa");
 const {
   findDuplicate,
@@ -224,8 +225,69 @@ function _enrichUnconfirmedOrders(unconfirmedOrders, lookup) {
   }));
 }
 
+// Best-effort lookup of the branch-scoped active promotion (same
+// promotion.findActiveMatch() createBotOrder/the WhatsApp agent use) so the
+// Slack order review can show the CSR the actual, discounted amount to
+// collect — never throws; a lookup failure just leaves order.promotion null
+// and the review falls back to the full (undiscounted) total, same as
+// before this existed. The real, authoritative discount is still always
+// recomputed server-side at /order/verify-payment and createBotOrder, so a
+// stale or missing order.promotion here never causes a wrong charge — it can
+// only make the CSR-facing total momentarily out of date.
+// ctx: { slackUserId } — same branch-resolution fallback verifyPayment uses
+// when order.fulfillment.branch isn't set yet.
+async function attachActivePromotion(order, ctx = {}) {
+  try {
+    const promo = await fetchActivePromotion({
+      branch: order.fulfillment?.branch,
+      ...ctx,
+    });
+    if (!promo || !promo.active) {
+      order.promotion = null;
+      return;
+    }
+    // The active-promotion endpoint has no cart to check against, so it
+    // always returns the promotion regardless of order size — the
+    // minimumOrderAmount gate (mirroring promotion.findActiveMatch's own
+    // subtotal check) happens here instead.
+    if (promo.minimumOrderAmount && (order.itemsSubtotal || 0) < promo.minimumOrderAmount) {
+      order.promotion = null;
+      return;
+    }
+
+    let discount = 0;
+    if (promo.appliesTo === "delivery") {
+      const fee = order.fulfillment?.fee || 0;
+      const discountedFee = Math.max(
+        0,
+        promo.discountType === "percent"
+          ? fee * (1 - promo.discountValue / 100)
+          : fee - promo.discountValue,
+      );
+      discount = fee - discountedFee;
+    } else {
+      const discountBase =
+        promo.appliesTo === "total" ? order.orderTotal || 0 : order.itemsSubtotal || 0;
+      const rawDiscount =
+        promo.discountType === "percent"
+          ? discountBase * (promo.discountValue / 100)
+          : promo.discountValue;
+      discount = Math.min(rawDiscount, discountBase);
+    }
+
+    order.promotion = {
+      ...promo,
+      discount,
+      payableTotal: Math.max(0, (order.orderTotal || 0) - discount),
+    };
+  } catch (err) {
+    console.error("[attachActivePromotion]", err.message);
+    order.promotion = null;
+  }
+}
+
 // Re-run reconciliation after an item/zone change and update aggregates
-function reReconcile(order) {
+async function reReconcile(order) {
   const { reconciliation, fulfillment, itemsSubtotal, orderTotal } = reconcile(
     order.items,
     order.fulfillment,
@@ -235,6 +297,7 @@ function reReconcile(order) {
   order.fulfillment = fulfillment;
   order.itemsSubtotal = itemsSubtotal;
   order.orderTotal = orderTotal;
+  await attachActivePromotion(order);
 
   const hasUnresolved =
     order.items.some((i) => i.issue !== null) ||
@@ -325,6 +388,7 @@ async function handleParseOrderSubmit({ ack, body, view, client }) {
 
   const order = await parse(rawText, getUserBranches(submitterId));
   initPaymentStatus(order, channelId);
+  await attachActivePromotion(order, { slackUserId: submitterId });
   order.parsedByInitial = extractInitial(rawText);
   order.parsedBy = resolveParsedBy(order.parsedByInitial, submitterId);
   const blocks = buildReviewOrderBlocks(order);
@@ -385,6 +449,7 @@ async function parseAndPostOrderReply(client, channelId, rawText, threadTs, user
   const order = await parse(rawText, getUserBranches(userId));
   order.slackRootTs = threadTs; // thread root = the mentioning message, not the bot's reply ts
   initPaymentStatus(order, channelId);
+  await attachActivePromotion(order, { slackUserId: userId });
   order.parsedByInitial = extractInitial(rawText);
   order.parsedBy = resolveParsedBy(order.parsedByInitial, userId);
   const blocks = buildReviewOrderBlocks(order);
@@ -479,7 +544,7 @@ async function handleProductPick({ ack, body, action, client }) {
   item.match = "staff_confirmed";
   item.issue = null;
 
-  reReconcile(order);
+  await reReconcile(order);
   saveOrder(channelId, ts, order);
 
   await client.chat.update({
@@ -694,7 +759,7 @@ async function handleProductSearchSubmit({ ack, body, view, client }) {
   item.match = "staff_confirmed";
   item.issue = null;
 
-  reReconcile(order);
+  await reReconcile(order);
   saveOrder(channelId, ts, order);
 
   await client.chat.update({
@@ -781,7 +846,7 @@ async function handleZonePickerSubmit({ ack, body, view, client }) {
   // apply whatever the CSR typed (or cleared) in the address field.
   order.fulfillment.address = addressText || null;
 
-  reReconcile(order);
+  await reReconcile(order);
   saveOrder(channelId, ts, order);
 
   await client.chat.update({
@@ -1092,6 +1157,7 @@ async function handleParseAnyway({ ack, body, client }) {
 
   const order = await parse(pending.rawText, getUserBranches(pending.userId));
   initPaymentStatus(order, channelId);
+  await attachActivePromotion(order, { slackUserId: pending.userId });
   order.parsedByInitial = extractInitial(pending.rawText);
   order.parsedBy = resolveParsedBy(order.parsedByInitial, pending.userId);
   const blocks = buildReviewOrderBlocks(order);
@@ -3070,6 +3136,44 @@ async function handleCouponInfoCommand({ command, ack, respond }) {
   }
 }
 
+// ── /promo-info command (check the currently active promotion) ─────────────
+// Optional text argument names a branch (e.g. `/promo-info abuja`) — same
+// free-text branch matching store.getBranchId() already does elsewhere;
+// with no argument, falls back to the CSR's own assigned branch (same
+// resolveBranchId() convention as verifyPayment/requestOverrideOtp).
+async function handlePromoInfoCommand({ command, ack, respond }) {
+  await ack();
+  const branchText = (command.text || "").trim();
+
+  try {
+    const data = await fetchActivePromotion({
+      branch: branchText || undefined,
+      slackUserId: command.user_id,
+    });
+
+    if (!data || !data.active) {
+      await respond({
+        response_type: "ephemeral",
+        text: branchText
+          ? `No active promotion for *${branchText}* right now.`
+          : "No active promotion right now.",
+      });
+      return;
+    }
+
+    await respond({
+      response_type: "ephemeral",
+      text: `*${data.name}:*\n${data.description}`,
+    });
+  } catch (err) {
+    console.error("[handlePromoInfoCommand]", err.message);
+    await respond({
+      response_type: "ephemeral",
+      text: "⚠️ Failed to look up the active promotion. Please try again shortly.",
+    });
+  }
+}
+
 async function handleRefreshProductsCommand({ command, ack, respond }) {
   await ack();
   try {
@@ -4271,6 +4375,7 @@ module.exports = {
   handleSetBranchCommand,
   handleLoyaltyBalanceCommand,
   handleCouponInfoCommand,
+  handlePromoInfoCommand,
   handleAvailabilityCommand,
   handleAvailabilitySearch,
   handleAvailabilityCopyProduct,

@@ -409,6 +409,20 @@ async function fetchCouponInfo(code) {
   return res?.data;
 }
 
+// Current active promotion (if any) for the Slack bot's own /promo-info
+// command and order review — same promotion.findActiveMatch() lookup the
+// WhatsApp AI agent's FAQ context and createBotOrder's auto-apply use, so a
+// branch-scoped deal (e.g. Abuja-only free delivery) only comes back when
+// resolved against that branch, matching how it only auto-applies to orders
+// actually placed there. ctx: { branch, slackUserId } — used to resolve the
+// X-Branch-Id header, same convention as verifyPayment/requestOverrideOtp.
+async function fetchActivePromotion(ctx = {}) {
+  const endpoint = `customer-requests/stores/${SystemProducts.storeId}/whatsapp-agent/active-promotion`;
+  const branchId = resolveBranchId(ctx);
+  const res = await SystemProducts.makeRequest({ endpoint, branchId });
+  return res?.data;
+}
+
 module.exports = {
   formatPhone,
   pushToZupa,
@@ -427,4 +441,5 @@ module.exports = {
   fetchTerminalDailySummary,
   fetchLoyaltyBalance,
   fetchCouponInfo,
+  fetchActivePromotion,
 };

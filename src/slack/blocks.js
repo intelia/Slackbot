@@ -12,6 +12,27 @@ function trunc(s, max) {
   return s.length > max ? s.slice(0, max - 1) + "…" : s;
 }
 
+// Shared Items/Delivery/Coupon/Promo/TOTAL lines for the review and
+// confirmation cards — order.promotion (set by attachActivePromotion in
+// handlers.js) is a CSR-facing preview of the same discount
+// /order/verify-payment and createBotOrder apply server-side; it never
+// changes what's actually billed, only what the CSR is shown to collect.
+function formatTotalsLines(order) {
+  const lines = [
+    `Items:  *${fmt(order.itemsSubtotal)}*`,
+    `Delivery:  *${fmt(order.fulfillment?.fee || 0)}*`,
+    ...(order.couponCode ? [`Coupon:  *${order.couponCode}*`] : []),
+    ...(order.promotion ? [`Promo:  *${order.promotion.name}* — ${fmt(order.promotion.discount)} off`] : []),
+    `─────────────────`,
+  ];
+  if (order.promotion && order.promotion.discount > 0) {
+    lines.push(`TOTAL:  ~${fmt(order.orderTotal)}~  *${fmt(order.promotion.payableTotal)}*`);
+  } else {
+    lines.push(`TOTAL:  *${fmt(order.orderTotal)}*`);
+  }
+  return lines;
+}
+
 // Shown on the review/mod card when a payer name and/or amount diff has been
 // "Saved" from one of the two payment-matching modals, awaiting the other
 // correction before the combined search is run.
@@ -335,11 +356,7 @@ function buildReviewOrderBlocks(order, editingItemIndex = null) {
     text: {
       type: "mrkdwn",
       text: [
-        `Items:  *${fmt(order.itemsSubtotal)}*`,
-        `Delivery:  *${fmt(order.fulfillment.fee || 0)}*`,
-        ...(order.couponCode ? [`Coupon:  *${order.couponCode}*`] : []),
-        `─────────────────`,
-        `TOTAL:  *${fmt(order.orderTotal)}*`,
+        ...formatTotalsLines(order),
         reconcText,
       ].join("\n"),
     },
@@ -615,12 +632,7 @@ function buildConfirmationBlocks(order, orderNumber, confirmedBy) {
     type: "section",
     text: {
       type: "mrkdwn",
-      text: [
-        `Items:  *${fmt(order.itemsSubtotal)}*`,
-        `Delivery:  *${fmt(order.fulfillment?.fee || 0)}*`,
-        `─────────────────`,
-        `TOTAL:  *${fmt(order.orderTotal)}*`,
-      ].join("\n"),
+      text: formatTotalsLines(order).join("\n"),
     },
   });
 
