@@ -28,6 +28,7 @@ const {
   fetchLoyaltyBalance,
   fetchCouponInfo,
   fetchActivePromotion,
+  resolvePricing,
 } = require("../zupa");
 const {
   findDuplicate,
@@ -225,64 +226,31 @@ function _enrichUnconfirmedOrders(unconfirmedOrders, lookup) {
   }));
 }
 
-// Best-effort lookup of the branch-scoped active promotion (same
-// promotion.findActiveMatch() createBotOrder/the WhatsApp agent use) so the
-// Slack order review can show the CSR the actual, discounted amount to
-// collect — never throws; a lookup failure just leaves order.promotion null
-// and the review falls back to the full (undiscounted) total, same as
-// before this existed. The real, authoritative discount is still always
-// recomputed server-side at /order/verify-payment and createBotOrder, so a
-// stale or missing order.promotion here never causes a wrong charge — it can
-// only make the CSR-facing total momentarily out of date.
+// Backend-resolved pricing (coupon, promotion, or a staff-priced order's
+// tag, plus delivery/loyalty) for the Review Order card and for payment
+// verification — see resolvePricing in zupa.js, which calls the same
+// resolveOrderPricing() createBotOrder itself calls at real order creation.
+// Replaces the old attachActivePromotion, which re-derived a promotion
+// discount by hand in this file from a separate, narrower endpoint — this
+// is the one place that math now happens, so the CSR-facing total and the
+// amount actually billed can never drift apart.
+// Never throws: a lookup/validation failure just leaves order.resolvedPricing
+// null and order.pricingError set to a genuine problem (e.g. an invalid
+// coupon, or a coupon combined with a staff-priced order) worth showing the
+// CSR before they confirm, or to null for a transient lookup failure — the
+// review then falls back to the unresolved total either way, same
+// tolerance attachActivePromotion had for never blocking the review.
 // ctx: { slackUserId } — same branch-resolution fallback verifyPayment uses
 // when order.fulfillment.branch isn't set yet.
-async function attachActivePromotion(order, ctx = {}) {
+async function resolvePricingForReview(order, ctx = {}) {
   try {
-    const promo = await fetchActivePromotion({
-      branch: order.fulfillment?.branch,
-      ...ctx,
-    });
-    if (!promo || !promo.active) {
-      order.promotion = null;
-      return;
-    }
-    // The active-promotion endpoint has no cart to check against, so it
-    // always returns the promotion regardless of order size — the
-    // minimumOrderAmount gate (mirroring promotion.findActiveMatch's own
-    // subtotal check) happens here instead.
-    if (promo.minimumOrderAmount && (order.itemsSubtotal || 0) < promo.minimumOrderAmount) {
-      order.promotion = null;
-      return;
-    }
-
-    let discount = 0;
-    if (promo.appliesTo === "delivery") {
-      const fee = order.fulfillment?.fee || 0;
-      const discountedFee = Math.max(
-        0,
-        promo.discountType === "percent"
-          ? fee * (1 - promo.discountValue / 100)
-          : fee - promo.discountValue,
-      );
-      discount = fee - discountedFee;
-    } else {
-      const discountBase =
-        promo.appliesTo === "total" ? order.orderTotal || 0 : order.itemsSubtotal || 0;
-      const rawDiscount =
-        promo.discountType === "percent"
-          ? discountBase * (promo.discountValue / 100)
-          : promo.discountValue;
-      discount = Math.min(rawDiscount, discountBase);
-    }
-
-    order.promotion = {
-      ...promo,
-      discount,
-      payableTotal: Math.max(0, (order.orderTotal || 0) - discount),
-    };
+    const { error, data } = await resolvePricing(order, ctx);
+    order.resolvedPricing = data;
+    order.pricingError = error;
   } catch (err) {
-    console.error("[attachActivePromotion]", err.message);
-    order.promotion = null;
+    console.error("[resolvePricingForReview]", err.message);
+    order.resolvedPricing = null;
+    order.pricingError = null;
   }
 }
 
@@ -297,7 +265,7 @@ async function reReconcile(order) {
   order.fulfillment = fulfillment;
   order.itemsSubtotal = itemsSubtotal;
   order.orderTotal = orderTotal;
-  await attachActivePromotion(order);
+  await resolvePricingForReview(order);
 
   const hasUnresolved =
     order.items.some((i) => i.issue !== null) ||
@@ -388,7 +356,7 @@ async function handleParseOrderSubmit({ ack, body, view, client }) {
 
   const order = await parse(rawText, getUserBranches(submitterId));
   initPaymentStatus(order, channelId);
-  await attachActivePromotion(order, { slackUserId: submitterId });
+  await resolvePricingForReview(order, { slackUserId: submitterId });
   order.parsedByInitial = extractInitial(rawText);
   order.parsedBy = resolveParsedBy(order.parsedByInitial, submitterId);
   const blocks = buildReviewOrderBlocks(order);
@@ -449,7 +417,7 @@ async function parseAndPostOrderReply(client, channelId, rawText, threadTs, user
   const order = await parse(rawText, getUserBranches(userId));
   order.slackRootTs = threadTs; // thread root = the mentioning message, not the bot's reply ts
   initPaymentStatus(order, channelId);
-  await attachActivePromotion(order, { slackUserId: userId });
+  await resolvePricingForReview(order, { slackUserId: userId });
   order.parsedByInitial = extractInitial(rawText);
   order.parsedBy = resolveParsedBy(order.parsedByInitial, userId);
   const blocks = buildReviewOrderBlocks(order);
@@ -909,12 +877,18 @@ function verifyPaymentBackground(client, order, channelId, ts) {
     ? (order.recipient?.name || order.customer?.name || customerName)
     : (order.recipient?.name || customerName);
 
-  verifyPayment(customerName, recipientName, order.orderTotal, {
-    deliveryPrice: order.fulfillment?.fee,
-    couponCode: order.couponCode,
-    priceType: order.priceType,
-    branch: order.fulfillment?.branch,
-  })
+  verifyPayment(
+    customerName,
+    recipientName,
+    order.resolvedPricing ? order.resolvedPricing.grandTotal : order.orderTotal,
+    {
+      deliveryPrice: order.fulfillment?.fee,
+      ...(order.resolvedPricing
+        ? { priceResolved: true }
+        : { couponCode: order.couponCode, priceType: order.priceType }),
+      branch: order.fulfillment?.branch,
+    },
+  )
     .then((match) => {
       const current = getOrder(channelId, ts);
       if (!current) return; // order was confirmed/rejected before we finished
@@ -1103,11 +1077,12 @@ async function handleConfirmOrder({ ack, body, action, client }) {
       paymentMatch = await verifyPayment(
         customerName,
         recipientName,
-        order.orderTotal,
+        order.resolvedPricing ? order.resolvedPricing.grandTotal : order.orderTotal,
         {
           deliveryPrice: order.fulfillment?.fee,
-          couponCode: order.couponCode,
-          priceType: order.priceType,
+          ...(order.resolvedPricing
+            ? { priceResolved: true }
+            : { couponCode: order.couponCode, priceType: order.priceType }),
           branch: order.fulfillment?.branch,
           slackUserId: body.user.id,
         },
@@ -1159,7 +1134,7 @@ async function handleParseAnyway({ ack, body, client }) {
 
   const order = await parse(pending.rawText, getUserBranches(pending.userId));
   initPaymentStatus(order, channelId);
-  await attachActivePromotion(order, { slackUserId: pending.userId });
+  await resolvePricingForReview(order, { slackUserId: pending.userId });
   order.parsedByInitial = extractInitial(pending.rawText);
   order.parsedBy = resolveParsedBy(order.parsedByInitial, pending.userId);
   const blocks = buildReviewOrderBlocks(order);
@@ -3413,15 +3388,17 @@ async function handlePaymentNameSubmit({ ack, body, view, client }) {
     return;
   }
 
+  const baseTotal = order.resolvedPricing ? order.resolvedPricing.grandTotal : order.orderTotal;
   const stagedDiff = order.stagedPayment?.amountDiff;
-  const amount = stagedDiff != null ? order.orderTotal - stagedDiff : order.orderTotal;
+  const amount = stagedDiff != null ? baseTotal - stagedDiff : baseTotal;
 
   let match;
   try {
     match = await verifyPayment(paymentName, paymentName, amount, {
       deliveryPrice: order.fulfillment?.fee,
-      couponCode: order.couponCode,
-      priceType: order.priceType,
+      ...(order.resolvedPricing
+        ? { priceResolved: true }
+        : { couponCode: order.couponCode, priceType: order.priceType }),
       branch: order.fulfillment?.branch,
       slackUserId: body.user.id,
     });

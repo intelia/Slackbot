@@ -425,6 +425,57 @@ async function fetchActivePromotion(ctx = {}) {
   return res?.data;
 }
 
+// Single source of truth for an order's actual price — coupon, promotion,
+// and a staff-priced order's tag, plus delivery/loyalty — resolved by the
+// exact same resolveOrderPricing() createBotOrder itself calls at real
+// order creation (zupa-api's customer-request/util.js). Called once items
+// are all resolved, before the CSR hits Confirm, so:
+//  - the Review Order card shows the real, discount-inclusive total instead
+//    of a client-computed raw sum (see resolvePricingForReview in
+//    handlers.js, which this replaces attachActivePromotion for), and
+//  - verifyPayment can send this same resolved grandTotal with
+//    priceResolved: true, so payment verification checks against it
+//    directly instead of re-deriving a second, independent discount.
+// Returns { error, data }: error is a genuine pricing problem (invalid
+// coupon, unknown price tag, or a coupon combined with a staff-priced
+// order) worth surfacing to the CSR — never thrown, so a lookup failure (or
+// no resolvable items yet) just leaves data null and the review falls back
+// to the unresolved total, same tolerance attachActivePromotion had.
+async function resolvePricing(order, ctx = {}) {
+  const items = (order.items || [])
+    .filter((item) => item.match !== "unresolved" && item.sizeId)
+    .map((item) => ({ productId: item.sizeId, quantity: item.qty }));
+  if (!items.length) return { error: null, data: null };
+
+  const isPickup = order.fulfillment?.type === "pickup";
+  const body = {
+    items,
+    address: {
+      deliveryAddress: isPickup ? null : order.fulfillment?.address || null,
+      isPickup,
+      cityId: order.fulfillment?.zoneId || null,
+      pickupStore: isPickup
+        ? (order.fulfillment?.branch || "lekki").toLowerCase()
+        : undefined,
+    },
+    ...(order.couponCode && { couponCode: order.couponCode }),
+    ...(order.priceType && { priceType: order.priceType }),
+  };
+
+  try {
+    const branchId = resolveBranchId({ branch: order.fulfillment?.branch, ...ctx });
+    const { status, data } = await paymentFetch(
+      "customer-requests/stores/slack-bot/order/resolve",
+      body,
+      branchId,
+    );
+    if (status === 200) return { error: null, data: data.data };
+    return { error: data?.message || `Price resolution failed (HTTP ${status})`, data: null };
+  } catch (err) {
+    return { error: null, data: null };
+  }
+}
+
 module.exports = {
   formatPhone,
   pushToZupa,
@@ -444,4 +495,5 @@ module.exports = {
   fetchLoyaltyBalance,
   fetchCouponInfo,
   fetchActivePromotion,
+  resolvePricing,
 };

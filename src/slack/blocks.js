@@ -13,28 +13,31 @@ function trunc(s, max) {
 }
 
 // Shared Items/Delivery/Coupon/Promo/TOTAL lines for the review and
-// confirmation cards — order.promotion (set by attachActivePromotion in
-// handlers.js) is a CSR-facing preview of the same discount
-// /order/verify-payment and createBotOrder apply server-side; it never
-// changes what's actually billed, only what the CSR is shown to collect.
+// confirmation cards — order.resolvedPricing (set by resolvePricingForReview
+// in handlers.js, via the backend's /slack-bot/order/resolve endpoint) is
+// the same resolveOrderPricing() call /order/verify-payment and
+// createBotOrder use server-side, so what the CSR sees here is exactly
+// what gets billed and collected, not a separate client-side estimate.
 function formatTotalsLines(order) {
+  const p = order.resolvedPricing;
+  const itemsSubtotal = p ? p.itemsSubtotal : order.itemsSubtotal;
+  const deliveryAmount = p ? p.deliveryAmount : order.fulfillment?.fee || 0;
+  const total = p ? p.total : order.orderTotal;
+  const grandTotal = p ? p.grandTotal : order.orderTotal;
+
   const lines = [
-    `Items:  *${fmt(order.itemsSubtotal)}*`,
-    `Delivery:  *${fmt(order.fulfillment?.fee || 0)}*`,
-    // Label only — the actual discount is computed server-side by
-    // resolveOrderPricing at order creation (and again at payment
-    // verification), from the store's configured staffDiscountPercent, not
-    // previewed here. This just confirms to the CSR that the "Staff Price"
-    // text tag was detected before they hit Confirm.
-    ...(order.priceType === "staff" ? [`🏷️  *STAFF PRICE* — discount applied at checkout`] : []),
-    ...(order.couponCode ? [`Coupon:  *${order.couponCode}*`] : []),
-    ...(order.promotion ? [`Promo:  *${order.promotion.name}* — ${fmt(order.promotion.discount)} off`] : []),
+    `Items:  *${fmt(itemsSubtotal)}*`,
+    `Delivery:  *${fmt(deliveryAmount)}*`,
+    ...(order.priceType === "staff" ? [`🏷️  *STAFF PRICE* — discount applied`] : []),
+    ...(p && p.discountGcCode ? [`Coupon:  *${p.discountGcCode}*`] : (!p && order.couponCode ? [`Coupon:  *${order.couponCode}*`] : [])),
+    ...(p && p.promotion ? [`Promo:  *${p.promotion.name}*`] : []),
+    ...(order.pricingError ? [`⚠️ *Price check failed:* ${order.pricingError}`] : []),
     `─────────────────`,
   ];
-  if (order.promotion && order.promotion.discount > 0) {
-    lines.push(`TOTAL:  ~${fmt(order.orderTotal)}~  *${fmt(order.promotion.payableTotal)}*`);
+  if (grandTotal < total) {
+    lines.push(`TOTAL:  ~${fmt(total)}~  *${fmt(grandTotal)}*`);
   } else {
-    lines.push(`TOTAL:  *${fmt(order.orderTotal)}*`);
+    lines.push(`TOTAL:  *${fmt(grandTotal)}*`);
   }
   return lines;
 }
