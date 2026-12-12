@@ -8,6 +8,16 @@ const { reconcile } = require('./reconciler');
 // Confidence thresholds
 const HIGH_CONFIDENCE_SCORE = 0.7;
 
+// Staff-price tag — a CSR includes this literal phrase in the order text,
+// the same way a coupon code is written in, to mark the whole order as
+// staff-priced (zupa-api applies the discount and tags the order
+// priceType: "staff" server-side; see resolveOrderPricing). Detected with a
+// plain regex rather than left to the AI segmenter, since it drives a real
+// discount and must not depend on model inference — and stripped from the
+// text before segmentation so it can't leak into notes or confuse product
+// matching.
+const STAFF_PRICE_TAG_RE = /\bstaff\s*price\b/i;
+
 function generateOrderRef() {
   const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }).replace(/-/g, '');
   const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -95,7 +105,11 @@ function resolveItem(itemLine) {
 }
 
 async function parse(rawMessage, restrictBranches) {
-  const seg = await segment(rawMessage);
+  const isStaffPriced = STAFF_PRICE_TAG_RE.test(rawMessage);
+  const messageForSegmenting = isStaffPriced
+    ? rawMessage.replace(STAFF_PRICE_TAG_RE, " ").trim()
+    : rawMessage;
+  const seg = await segment(messageForSegmenting);
 
   // Resolve fulfillment
   let fulfillment = {
@@ -171,6 +185,7 @@ async function parse(rawMessage, restrictBranches) {
     recipient,
     receiptName: seg.receiptName || null,
     couponCode: seg.couponCode || null,
+    priceType: isStaffPriced ? "staff" : null,
     fulfillment: updatedFulfillment,
     items,
     statedTotal: seg.statedTotal,

@@ -21,6 +21,12 @@ function formatTotalsLines(order) {
   const lines = [
     `Items:  *${fmt(order.itemsSubtotal)}*`,
     `Delivery:  *${fmt(order.fulfillment?.fee || 0)}*`,
+    // Label only — the actual discount is computed server-side by
+    // resolveOrderPricing at order creation (and again at payment
+    // verification), from the store's configured staffDiscountPercent, not
+    // previewed here. This just confirms to the CSR that the "Staff Price"
+    // text tag was detected before they hit Confirm.
+    ...(order.priceType === "staff" ? [`🏷️  *STAFF PRICE* — discount applied at checkout`] : []),
     ...(order.couponCode ? [`Coupon:  *${order.couponCode}*`] : []),
     ...(order.promotion ? [`Promo:  *${order.promotion.name}* — ${fmt(order.promotion.discount)} off`] : []),
     `─────────────────`,

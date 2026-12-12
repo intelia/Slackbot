@@ -64,6 +64,7 @@ function buildZupaPayload(order) {
       })),
       ...(order.scheduledDate && { deliveryDate: order.scheduledDate }),
       ...(order.couponCode && { couponCode: order.couponCode }),
+      ...(order.priceType && { priceType: order.priceType }),
       ...(order.paymentData?.combined
         ? {
             paymentReference: (order.paymentData.payments || []).map(
@@ -191,12 +192,13 @@ async function paymentFetch(endpoint, body, branchId = null) {
 }
 
 // Returns payment object if matched, null if no match (404), throws on other errors.
-// opts: { deliveryPrice, couponCode } — only sent for full-order verification (not modification/adjustment deltas).
+// opts: { deliveryPrice, couponCode, priceType } — only sent for full-order verification (not modification/adjustment deltas).
 // opts: { branch, slackUserId } — used to resolve the X-Branch-Id header.
 async function verifyPayment(customerName, recipientName, totalPrice, opts = {}) {
   const body = { customerName, recipientName, totalPrice };
   if (opts.deliveryPrice != null) body.deliveryPrice = opts.deliveryPrice;
   if (opts.couponCode) body.couponCode = opts.couponCode;
+  if (opts.priceType) body.priceType = opts.priceType;
 
   const branchId = resolveBranchId({ branch: opts.branch, slackUserId: opts.slackUserId });
   const { status, data } = await paymentFetch("payment/order/verify-payment", body, branchId);

@@ -912,6 +912,7 @@ function verifyPaymentBackground(client, order, channelId, ts) {
   verifyPayment(customerName, recipientName, order.orderTotal, {
     deliveryPrice: order.fulfillment?.fee,
     couponCode: order.couponCode,
+    priceType: order.priceType,
     branch: order.fulfillment?.branch,
   })
     .then((match) => {
@@ -1106,6 +1107,7 @@ async function handleConfirmOrder({ ack, body, action, client }) {
         {
           deliveryPrice: order.fulfillment?.fee,
           couponCode: order.couponCode,
+          priceType: order.priceType,
           branch: order.fulfillment?.branch,
           slackUserId: body.user.id,
         },
@@ -3419,6 +3421,7 @@ async function handlePaymentNameSubmit({ ack, body, view, client }) {
     match = await verifyPayment(paymentName, paymentName, amount, {
       deliveryPrice: order.fulfillment?.fee,
       couponCode: order.couponCode,
+      priceType: order.priceType,
       branch: order.fulfillment?.branch,
       slackUserId: body.user.id,
     });
