@@ -1637,7 +1637,58 @@ function buildMenuModal(query) {
 
 // ── /cities modal ─────────────────────────────────────────────────────────────
 
-function buildCitiesModal() {
+// Name + price first so they survive the option's 75-char Slack cap even
+// when the branch tag doesn't; branch is still shown for ride-hail tiers,
+// where the name alone doesn't say which store it serves.
+function zoneOptionText(z) {
+  return trunc(`${z.name} — ${fmt(z.price)} · ${z.branch || "Ride-hail"}`, 75);
+}
+
+// Full-detail blocks shown below the search box once a zone is selected —
+// everything a CSR would otherwise have to ask a manager about: the fee,
+// which branch fulfills it, whether it's a delivery zone or a ride-hail
+// tier, and (for delivery zones) the surge fee that applies in bad
+// weather/high demand, if one is configured for this zone.
+function buildZoneDetailBlocks(zone) {
+  if (!zone) return [];
+
+  const cities = store.getCities();
+  const isRideHail = (cities.rideHailTiers || []).some((t) => t.id === zone.id);
+
+  const blocks = [
+    { type: "divider" },
+    {
+      type: "section",
+      text: { type: "mrkdwn", text: `*${zone.name}*` },
+      fields: [
+        { type: "mrkdwn", text: `*Delivery fee*\n${fmt(zone.price)}` },
+        { type: "mrkdwn", text: `*Branch*\n${zone.branch || "—"}` },
+        { type: "mrkdwn", text: `*Type*\n${isRideHail ? "Ride-hail tier" : "Delivery zone"}` },
+      ],
+    },
+  ];
+
+  if (!isRideHail && zone.surgeTwinIds && zone.surgeTwinIds.length) {
+    const surgeZones = zone.surgeTwinIds
+      .map((id) => (cities.namedZones || []).find((z2) => z2.id === id))
+      .filter(Boolean);
+    if (surgeZones.length) {
+      blocks.push({
+        type: "context",
+        elements: [
+          {
+            type: "mrkdwn",
+            text: `⚡ Surge fee (bad weather/high demand): ${surgeZones.map((s) => fmt(s.price)).join(", ")}`,
+          },
+        ],
+      });
+    }
+  }
+
+  return blocks;
+}
+
+function buildCitiesModal(selectedZone = null) {
   return {
     type: "modal",
     title: { type: "plain_text", text: "Delivery Zones" },
@@ -1659,9 +1710,16 @@ function buildCitiesModal() {
               text: 'Type to search… e.g. "Lekki", "VI", "Chevron"',
             },
             min_query_length: 0,
+            ...(selectedZone && {
+              initial_option: {
+                text: { type: "plain_text", text: zoneOptionText(selectedZone) },
+                value: selectedZone.id,
+              },
+            }),
           },
         ],
       },
+      ...buildZoneDetailBlocks(selectedZone),
     ],
   };
 }
@@ -3167,6 +3225,7 @@ module.exports = {
   buildModReviewBlocks,
   buildMenuModal,
   buildCitiesModal,
+  zoneOptionText,
   buildSummaryModal,
   buildSummaryChannelBlocks,
   buildDailyReportBlocks,

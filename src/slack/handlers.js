@@ -92,6 +92,7 @@ const {
   buildOtpModal,
   buildMenuModal,
   buildCitiesModal,
+  zoneOptionText,
   buildSummaryModal,
   buildSummaryChannelBlocks,
   buildDailyReportBlocks,
@@ -2023,18 +2024,25 @@ async function handleCitiesSearchOptions({ options, body, ack }) {
     options: results.map((z) => ({
       text: {
         type: "plain_text",
-        text: trunc(
-          `${z.name} · ${z.branch || "Ride-hail"} — ${fmt(z.price)}`,
-          75,
-        ),
+        text: zoneOptionText(z),
       },
       value: z.id,
     })),
   });
 }
 
-async function handleCitiesSelect({ ack }) {
+async function handleCitiesSelect({ ack, body, client }) {
   await ack();
+  try {
+    const zoneId = body.actions?.[0]?.selected_option?.value;
+    const zone = zoneId ? getZoneById(zoneId) : null;
+    await client.views.update({
+      view_id: body.view.id,
+      view: buildCitiesModal(zone),
+    });
+  } catch (err) {
+    console.error("[handleCitiesSelect]", err.message);
+  }
 }
 
 // ── Version command ───────────────────────────────────────────────────────────

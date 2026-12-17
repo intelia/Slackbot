@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.27.1",
+    notes: [
+      "/cities now shows a zone's full detail (fee, branch, type, surge fee if any) when you select it from the search results",
+    ],
+  },
+  {
     version: "1.27.0",
     notes: [
       "Added /loyalty-balance <phone number> to check a customer's loyalty points balance and redeemable value",

@@ -141,7 +141,7 @@ function createApp() {
   app.action("avail_copy_all", handlers.handleAvailabilityCopyAll);
   app.action("avail_dismiss_copy", handlers.handleAvailabilityDismiss);
 
-  // Cities browse (no-op ack — read-only modal)
+  // Cities browse (selecting a zone updates the modal with its full detail)
   app.action("cities_search_select", handlers.handleCitiesSelect);
 
   // IOU summary modal
