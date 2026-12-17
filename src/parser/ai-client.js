@@ -20,7 +20,13 @@ function getOpenAIClient() {
   if (!_openaiClient) {
     if (!process.env.OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not set");
     const { OpenAI } = require("openai");
-    _openaiClient = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    // OPENAI_BASE_URL points this same path at any OpenAI-compatible API
+    // (e.g. NVIDIA's https://integrate.api.nvidia.com/v1) — set
+    // OPENAI_API_KEY/OPENAI_MODEL to that provider's key and model too.
+    _openaiClient = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY,
+      baseURL: process.env.OPENAI_BASE_URL || undefined,
+    });
   }
   return _openaiClient;
 }
