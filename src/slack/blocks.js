@@ -449,10 +449,17 @@ function buildReviewOrderBlocks(order, editingItemIndex = null) {
     },
   };
 
-  // When payment not found and order is otherwise ready: replace Confirm with
-  // inline options to avoid an extra navigation step.
+  // When payment isn't resolved and the order is otherwise ready: replace Confirm
+  // with inline options to avoid an extra navigation step. "error" (the background
+  // check itself failed/threw) is included alongside "not_found" — without it, a
+  // failed check left the default Confirm & Push button showing as if nothing were
+  // wrong, and none of Refetch/Adjust/Try Name/Request OTP were offered, so a check
+  // that kept failing (e.g. the payment API down) left the only way forward as
+  // Reject, even though Confirm would silently re-run the same failing check.
   // Skip this gate when OTP override is already authorised, or the channel is payment-exempt.
-  if (order.paymentStatus === "not_found" && canConfirm && !order.otpOverride && !order.paymentExempt) {
+  const paymentUnresolved =
+    order.paymentStatus === "not_found" || order.paymentStatus === "error";
+  if (paymentUnresolved && canConfirm && !order.otpOverride && !order.paymentExempt) {
     blocks.push({
       type: "actions",
       elements: [

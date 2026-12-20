@@ -457,8 +457,8 @@ function pruneOldNotifiedExternalOrders(olderThanMs = 7 * 86_400_000) {
 }
 
 // ── Shared-payment candidates (CSR-flagged "may cover another order") ───────
-// Orders a CSR has explicitly marked as unresolved (paymentStatus "not_found")
-// and possibly part of a bigger transfer that also covers a sibling order not
+// Orders a CSR has explicitly marked as unresolved (paymentStatus "not_found"
+// or "error") and possibly part of a bigger transfer that also covers a sibling order not
 // yet placed. Purely a discovery list for the "Link Payment From Another
 // Order" picker — the actual payment search/allocation lives entirely in
 // zupa-api (verify-sibling-payment + allocateReceiptToOrder); this table just

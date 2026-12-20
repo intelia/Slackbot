@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.27.2",
+    notes: [
+      "Fixed Review Order showing a normal, ready-looking Confirm & Push button when a payment check had failed with an error — it now offers Refetch Payment / Adjust Amount / Try Different Name / Request OTP, same as when no payment is found at all, instead of leaving Reject as the only way out",
+    ],
+  },
+  {
     version: "1.27.1",
     notes: [
       "/cities now shows a zone's full detail (fee, branch, type, surge fee if any) when you select it from the search results",

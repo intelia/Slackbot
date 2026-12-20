@@ -3438,10 +3438,10 @@ async function handlePaymentNameSubmit({ ack, body, view, client }) {
 
 // ── Shared-payment flagging: "two orders, one transfer" ──────────────────────
 // CSR-facing (not manager-gated) — see src/data/db.js shared_payment_candidates
-// and zupa.js verifySiblingPayment. Only ever acts on orders stuck at
-// paymentStatus "not_found": once a payment is actually matched there's
-// nothing left to resolve, so neither action is offered at that point
-// (gated in buildReviewOrderBlocks).
+// and zupa.js verifySiblingPayment. Only ever acts on orders stuck with no
+// payment resolved ("not_found" or "error"): once a payment is actually
+// matched there's nothing left to resolve, so neither action is offered at
+// that point (gated in buildReviewOrderBlocks).
 
 function clearSharedPaymentFlag(order, channelId, ts) {
   if (order.sharedPaymentCandidate) {
@@ -3465,7 +3465,7 @@ async function handleMarkSharedPayment({ ack, body, client }) {
   const ts = body.container.message_ts;
   const threadTs = body.container.thread_ts || null;
   const order = getOrder(channelId, ts);
-  if (!order || order.paymentStatus !== "not_found") return;
+  if (!order || (order.paymentStatus !== "not_found" && order.paymentStatus !== "error")) return;
 
   order.sharedPaymentCandidate = true;
   saveOrder(channelId, ts, order);
