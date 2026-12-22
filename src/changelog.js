@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.28.1",
+    notes: [
+      "Price check and payment verification calls to Zupa now automatically retry a couple of times on a gateway timeout/error (504/503/502) before showing a failure — fewer spurious \"Price check failed (HTTP 504)\" warnings on Review Order",
+    ],
+  },
+  {
     version: "1.28.0",
     notes: [
       "A manager authorising a payment OTP override remotely (from the DM notification) now pushes the order immediately — no more waiting on the CSR to also click Confirm",

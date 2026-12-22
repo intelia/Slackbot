@@ -173,22 +173,50 @@ async function pushModification(confirmedOrder, mod, modifiedBy) {
 
 // ── Payment verification & OTP ────────────────────────────────────────────────
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Retries on gateway-level failures (502/503/504, or the fetch itself throwing
+// — e.g. a timeout/connection reset) since those are transient upstream blips,
+// not something the caller's input caused. Does not retry on any other status
+// (including 4xx) since those won't change on a retry.
+const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+const PAYMENT_FETCH_RETRIES = 2;
+const PAYMENT_FETCH_RETRY_DELAY_MS = 500;
+
 async function paymentFetch(endpoint, body, branchId = null) {
   const url = `${process.env.ZUPA_API}/${endpoint}`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.ZUPA_API_TOKEN}`,
-      ...(branchId && { "X-Branch-Id": branchId }),
-    },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch((err) => {
-    console.log(`[payment Fetch] No response from Zupa API`, err);
-  });
-  console.log(`[payment Fetch] response from ${endpoint} : `, data, body);
-  return { status: res.status, data };
+  let lastErr = null;
+  for (let attempt = 0; attempt <= PAYMENT_FETCH_RETRIES; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${process.env.ZUPA_API_TOKEN}`,
+          ...(branchId && { "X-Branch-Id": branchId }),
+        },
+        body: JSON.stringify(body),
+      });
+      if (RETRYABLE_STATUSES.has(res.status) && attempt < PAYMENT_FETCH_RETRIES) {
+        console.log(`[payment Fetch] ${endpoint} returned HTTP ${res.status}, retrying (attempt ${attempt + 1}/${PAYMENT_FETCH_RETRIES})`);
+        await sleep(PAYMENT_FETCH_RETRY_DELAY_MS * (attempt + 1));
+        continue;
+      }
+      const data = await res.json().catch((err) => {
+        console.log(`[payment Fetch] No response from Zupa API`, err);
+      });
+      console.log(`[payment Fetch] response from ${endpoint} : `, data, body);
+      return { status: res.status, data };
+    } catch (err) {
+      lastErr = err;
+      if (attempt < PAYMENT_FETCH_RETRIES) {
+        console.log(`[payment Fetch] ${endpoint} request failed (${err.message}), retrying (attempt ${attempt + 1}/${PAYMENT_FETCH_RETRIES})`);
+        await sleep(PAYMENT_FETCH_RETRY_DELAY_MS * (attempt + 1));
+        continue;
+      }
+    }
+  }
+  throw lastErr;
 }
 
 // Returns payment object if matched, null if no match (404), throws on other errors.
