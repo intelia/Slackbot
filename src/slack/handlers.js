@@ -1014,6 +1014,40 @@ async function executePush(order, confirmedBy, channelId, ts, client, threadTs =
   }
 }
 
+// Same readiness gate handleConfirmOrder applies before pushing — used by the
+// newer auto-push paths (remote OTP authorization, sibling cascade below) so
+// they never push an order that still needs a CSR's attention.
+function isOrderReadyToPush(order) {
+  const hasUnresolvedItems = order.items.some((i) => i.issue !== null);
+  const zoneUnresolved = !order.fulfillment.resolved || !order.fulfillment.zoneId;
+  const iouPhoneMissing = order.isIou && !formatPhone(order.customer?.phone);
+  return !hasUnresolvedItems && !zoneUnresolved && !iouPhoneMissing;
+}
+
+// Pushes `order`, then auto-pushes every other order linked to it via a
+// matched combined/sibling payment (see handleLinkSiblingPaymentSubmit) —
+// once one member of a combined-payment group is confirmed, the rest no
+// longer need their own separate Confirm click. Only ever called for the
+// order a human action actually triggered (manual confirm, OTP entry, remote
+// OTP authorization); each linked sibling is pushed with plain executePush
+// so this never recurses.
+async function executePushCascade(order, confirmedBy, channelId, ts, client, threadTs = null) {
+  const linked = (order.linkedSiblingOrders || []).slice();
+  await executePush(order, confirmedBy, channelId, ts, client, threadTs);
+
+  for (const sib of linked) {
+    const sibOrder = getOrder(sib.channelId, sib.ts);
+    if (!sibOrder) continue; // already pushed elsewhere, or draft lost (e.g. restart)
+    if (!isOrderReadyToPush(sibOrder)) continue; // left for the CSR to resolve and confirm manually
+    // Defensive: linkedSiblingOrders is only ever set alongside
+    // paymentStatus = "verified" (handleLinkSiblingPaymentSubmit), but if the
+    // CSR reopened Adjust Amount/Try Different Name on this sibling since
+    // then and it hasn't re-matched, don't push it on someone else's say-so.
+    if (sibOrder.paymentStatus !== "verified" && !sibOrder.paymentExempt && !sibOrder.otpOverride) continue;
+    await executePush(sibOrder, confirmedBy, sib.channelId, sib.ts, client, null);
+  }
+}
+
 // ── Confirm order ────────────────────────────────────────────────────────────
 
 async function handleConfirmOrder({ ack, body, action, client }) {
@@ -1051,7 +1085,7 @@ async function handleConfirmOrder({ ack, body, action, client }) {
   // or the order was parsed in an IOU channel (scripts/seed-iou-channel.js),
   // both bypass all payment checks.
   if (order.otpOverride || order.paymentExempt) {
-    await executePush(order, body.user.id, channelId, ts, client, threadTs);
+    await executePushCascade(order, body.user.id, channelId, ts, client, threadTs);
     return;
   }
 
@@ -1061,7 +1095,7 @@ async function handleConfirmOrder({ ack, body, action, client }) {
   const paymentStatus = order.paymentStatus;
 
   if (paymentStatus === "verified") {
-    await executePush(order, body.user.id, channelId, ts, client, threadTs);
+    await executePushCascade(order, body.user.id, channelId, ts, client, threadTs);
   } else if (paymentStatus === "not_found") {
     await client.chat.update({
       channel: channelId,
@@ -1095,7 +1129,7 @@ async function handleConfirmOrder({ ack, body, action, client }) {
     }
 
     if (paymentMatch) {
-      await executePush(order, body.user.id, channelId, ts, client, threadTs);
+      await executePushCascade(order, body.user.id, channelId, ts, client, threadTs);
     } else {
       await client.chat.update({
         channel: channelId,
@@ -3594,8 +3628,21 @@ async function handleLinkSiblingPaymentSubmit({ ack, body, view, client }) {
     return;
   }
 
+  // Every member that still has a live draft gets the full list of the
+  // *other* members it's linked to — so whichever one gets pushed first
+  // (manual confirm or OTP) can cascade the push to the rest (see
+  // executePushCascade). Siblings with no live draft (candidate-only
+  // snapshot, e.g. after a restart) have nothing to push later, so they're
+  // left out of the link list entirely.
+  const liveMembers = [
+    { channelId, ts },
+    ...siblings.filter((s) => s.order).map((s) => ({ channelId: s.channelId, ts: s.ts })),
+  ];
+  const linksFor = (self) => liveMembers.filter((m) => !(m.channelId === self.channelId && m.ts === self.ts));
+
   order.paymentStatus = "verified";
   order.paymentData = match;
+  order.linkedSiblingOrders = linksFor({ channelId, ts });
   delete order.sharedPaymentCandidate;
   delete order.stagedPayment;
   saveOrder(channelId, ts, order);
@@ -3609,6 +3656,7 @@ async function handleLinkSiblingPaymentSubmit({ ack, body, view, client }) {
     if (!s.order) continue; // draft gone — nothing left to re-render, candidate row is cleared above
     s.order.paymentStatus = "verified";
     s.order.paymentData = match;
+    s.order.linkedSiblingOrders = linksFor({ channelId: s.channelId, ts: s.ts });
     delete s.order.sharedPaymentCandidate;
     delete s.order.stagedPayment;
     saveOrder(s.channelId, s.ts, s.order);
@@ -3698,7 +3746,7 @@ async function handleOtpVerifySubmit({ ack, body, view, client }) {
   order.otpOverride = true;
   order.otpAuthorizedBy = confirmedBy;
   clearSharedPaymentFlag(order, channelId, ts);
-  await executePush(order, confirmedBy, channelId, ts, client, threadTs);
+  await executePushCascade(order, confirmedBy, channelId, ts, client, threadTs);
 }
 
 async function handleBackToReview({ ack, body, client }) {
@@ -3805,12 +3853,30 @@ async function handleOtpAuthorize({ ack, body, client }) {
   clearSharedPaymentFlag(order, channelId, ts);
   saveOrder(channelId, ts, order);
 
-  await client.chat.update({
-    channel: channelId,
-    ts,
-    text: "Review Order — OTP authorised",
-    blocks: buildReviewOrderBlocks(order),
-  }).catch(() => {});
+  if (!isOrderReadyToPush(order)) {
+    // Authorised, but the order still needs a CSR's attention (unresolved
+    // items/zone, or a missing IOU phone) — leave it for them to resolve and
+    // confirm manually, same as before this auto-push existed.
+    await client.chat.update({
+      channel: channelId,
+      ts,
+      text: "Review Order — OTP authorised",
+      blocks: buildReviewOrderBlocks(order),
+    }).catch(() => {});
+    if (otpChannelId) {
+      await client.chat.postEphemeral({
+        channel: otpChannelId,
+        user: authorizerId,
+        text: "✅ Authorised — but the order still needs attention (unresolved items/zone, or a missing IOU phone) before it can be pushed. The CSR will need to confirm it manually once that's resolved.",
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  // Ready — push immediately instead of waiting for the CSR to click Confirm.
+  // confirmedBy is whoever requested the OTP (the CSR), not the authorising
+  // manager, so the confirmation card attributes the order correctly.
+  await executePushCascade(order, order.otpRequestedBy || authorizerId, channelId, ts, client, null);
 }
 
 // Updates all managers' OTP Slack messages with a new status line.

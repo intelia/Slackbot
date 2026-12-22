@@ -4,6 +4,13 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.28.0",
+    notes: [
+      "A manager authorising a payment OTP override remotely (from the DM notification) now pushes the order immediately — no more waiting on the CSR to also click Confirm",
+      "When one payment is split across several orders (Link Payment From Another Order), confirming or OTP-authorising any one of them now auto-pushes the rest too, instead of requiring a separate Confirm click on each",
+    ],
+  },
+  {
     version: "1.27.2",
     notes: [
       "Fixed Review Order showing a normal, ready-looking Confirm & Push button when a payment check had failed with an error — it now offers Refetch Payment / Adjust Amount / Try Different Name / Request OTP, same as when no payment is found at all, instead of leaving Reject as the only way out",
