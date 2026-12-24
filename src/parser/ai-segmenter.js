@@ -3,6 +3,7 @@
 const { createStructuredCompletion } = require("./ai-client");
 const { segment: ruleSegment } = require("./segmenter");
 const store = require("../data/store");
+const { buildConfusionsPrompt } = require("./product-confusions");
 
 const BASE_SYSTEM_PROMPT = `You are an order extraction assistant for Gourmet Twist, a bakery in Lagos, Nigeria.
 
@@ -32,6 +33,17 @@ Extraction rules:
 
 Return ONLY the JSON object matching the schema. Do not include explanation.`;
 
+// "Banana Bread — Mini 1800 / Midi 4700 / …" — single-size products just
+// show their price. Lets the model tell same-flavour products apart by the
+// stated size/price (a ₦3,700 "quadri choc" is the bread, not the ₦42,100 cake).
+function catalogueLine(p) {
+  const name = String(p.name || "").trim();
+  const sizes = (p.sizes || []).filter((s) => typeof s.price === "number");
+  if (!sizes.length) return name;
+  if (sizes.length === 1 && /^standard$/i.test(sizes[0].name)) return `${name} — ${sizes[0].price}`;
+  return `${name} — ${sizes.map((s) => `${s.name} ${s.price}`).join(" / ")}`;
+}
+
 function buildSystemPrompt() {
   const todayLagos = new Date().toLocaleDateString("en-CA", {
     timeZone: "Africa/Lagos",
@@ -39,9 +51,9 @@ function buildSystemPrompt() {
   const products = store.getProducts();
   const cataloguePart =
     products && products.length > 0
-      ? `\n\nCATALOGUE (exact product names — match customer text to the closest name here):\n${products.map((p) => p.name).join("\n")}`
+      ? `\n\nCATALOGUE (exact product names, with sizes and prices — match customer text to the closest name here; use the prices to tell similar products apart, e.g. a bread from a cake):\n${products.map(catalogueLine).join("\n")}`
       : "";
-  return `${BASE_SYSTEM_PROMPT}\n\nToday's date (Lagos time): ${todayLagos}${cataloguePart}`;
+  return `${BASE_SYSTEM_PROMPT}${buildConfusionsPrompt()}\n\nToday's date (Lagos time): ${todayLagos}${cataloguePart}`;
 }
 
 // Structured-output schema shared across providers (OpenAI strict json_schema / Claude tool input_schema)

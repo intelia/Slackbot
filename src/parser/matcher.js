@@ -148,14 +148,19 @@ function matchProduct(productPhrase, sizeToken, statedPrice, qty, limit = 6) {
     const score = scoreProductMatch(phraseNorm, phraseTokens, product);
     if (score < SCORE_THRESHOLD) continue;
 
-    const targetSizes = canonSize
+    // A size the product doesn't have (e.g. "pack" on a lunch pack that only
+    // comes in Standard, "regular" on a pancake) used to drop the product
+    // entirely — even when the name was an exact match — leaving the item
+    // unmatched. Fall back to its real sizes with a small penalty instead, so
+    // a product that does carry the stated size still ranks first.
+    const sizedMatches = canonSize
       ? product.sizes.filter(s => s.name.toUpperCase() === canonSize.toUpperCase())
-      : product.sizes.length === 1 && product.sizes[0].name === 'Standard'
-        ? product.sizes
-        : product.sizes;
+      : product.sizes;
+    const sizeFallback = canonSize && sizedMatches.length === 0;
+    const targetSizes  = sizeFallback ? product.sizes : sizedMatches;
 
     for (const size of targetSizes) {
-      let skuScore   = score;
+      let skuScore   = sizeFallback ? score - 0.05 : score;
       let priceMatch = false;
 
       if (statedPrice && size.price === statedPrice) {
@@ -170,14 +175,20 @@ function matchProduct(productPhrase, sizeToken, statedPrice, qty, limit = 6) {
         skuScore = Math.min(1, skuScore + 0.1);
       }
 
-      candidates.push({ productName: product.name, sizeName: size.name, sizeId: size.id, price: size.price, score: skuScore, priceMatch });
+      candidates.push({ productName: product.name, sizeName: size.name, sizeId: size.id, price: size.price, score: skuScore, priceMatch, nameScore: score });
     }
   }
 
+  // score is capped at 1, so a merely similar product with a matching price
+  // (e.g. "Super Fried Rice" for "Super Jollof Rice" — same price) used to tie
+  // the exact name and win on catalogue order: about half of all CSR
+  // hand-corrections in Dec 2026 were this. On a tie, a matching price wins
+  // first (strong evidence), then the closer name.
   candidates.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
     if (a.priceMatch && !b.priceMatch) return -1;
     if (b.priceMatch && !a.priceMatch) return 1;
+    if (b.nameScore !== a.nameScore) return b.nameScore - a.nameScore;
     return 0;
   });
 

@@ -4,6 +4,15 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.30.0",
+    notes: [
+      "Fewer wrong products on Review Order: an exact product name now wins over a similar one at the same price (e.g. \"Super Jollof Rice\" no longer becomes Super Fried Rice, \"Buttermilk Pancake\" no longer becomes the one with sausages)",
+      "Items written with a size the product doesn't have (e.g. \"Jumbo jollof rice pack\") are now matched instead of showing as unmatched",
+      "The AI parser now knows the common shorthands staff corrections showed it getting wrong — zobo, pinger, classic/plain banana, quadri choc, oreos, carrot, white choc, eco jollof and more — and tells breads from cakes by size and price",
+      "Zobo is now always read as Fruity Zobo, pinger as Pineapple x Ginger Juice, and any coconut/banana waffle wording as Banana x coconut waffles",
+    ],
+  },
+  {
     version: "1.29.0",
     notes: [
       "New /receipt-lookup command (managers) — look up a payment receipt by transaction reference or payer name/amount, see its status and allocation detail, and if it's already been used, see exactly which order (including terminal/POS orders) it was matched to",
