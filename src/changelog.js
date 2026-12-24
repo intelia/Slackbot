@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.29.0",
+    notes: [
+      "New /receipt-lookup command (managers) — look up a payment receipt by transaction reference or payer name/amount, see its status and allocation detail, and if it's already been used, see exactly which order (including terminal/POS orders) it was matched to",
+    ],
+  },
+  {
     version: "1.28.1",
     notes: [
       "Price check and payment verification calls to Zupa now automatically retry a couple of times on a gateway timeout/error (504/503/502) before showing a failure — fewer spurious \"Price check failed (HTTP 504)\" warnings on Review Order",

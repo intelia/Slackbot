@@ -21,6 +21,7 @@ const {
   requestOverrideOtp,
   verifyOverrideOtp,
   lookupReceipt,
+  lookupReceiptDetails,
   confirmReceiptMatch,
   confirmManualMatch,
   authorizeOtpOverride,
@@ -107,6 +108,8 @@ const {
   buildReceiptLookupModal,
   buildManualMatchConfirmModal,
   buildReceiptFoundModal,
+  buildReceiptDetailsLookupModal,
+  buildReceiptDetailsFoundModal,
 } = require("./blocks");
 
 // ── Ephemeral helper ──────────────────────────────────────────────────────────
@@ -4038,6 +4041,68 @@ async function handleReceiptLookupSubmit({ ack, body, view }) {
   await ack({ response_action: "update", view: buildReceiptFoundModal(updatedMeta, receipt) });
 }
 
+// Standalone admin tool — "is this receipt already used, and for what order?"
+// Unlike Link Receipt above, not scoped to any order; manager-gated same way.
+async function handleReceiptDetailsCommand({ command, ack, respond, client }) {
+  await ack();
+
+  if (!MANAGER_USER_IDS.has(command.user_id)) {
+    await respond({
+      response_type: "ephemeral",
+      text: "⚠️ Only managers can look up receipt details.",
+    });
+    return;
+  }
+
+  await client.views.open({
+    trigger_id: command.trigger_id,
+    view: buildReceiptDetailsLookupModal({}),
+  });
+}
+
+async function handleReceiptDetailsSubmit({ ack, body, view }) {
+  const vals = view.state.values;
+  const transactionRef = vals.ref_block?.ref_input?.value?.trim() || null;
+  const payerName = vals.name_block?.name_input?.value?.trim() || null;
+  const amountRaw = vals.amount_block?.amount_input?.value?.trim() || null;
+  const amount = amountRaw && !Number.isNaN(Number(amountRaw)) ? Number(amountRaw) : null;
+
+  if (!transactionRef && (!payerName || amount === null)) {
+    await ack({
+      response_action: "errors",
+      errors: { ref_block: "Enter a transaction reference, or both payer name and amount to search." },
+    });
+    return;
+  }
+
+  const query = transactionRef ? { transactionRef } : { payerName, amount };
+
+  let result;
+  try {
+    result = await lookupReceiptDetails(query, { slackUserId: body.user.id });
+  } catch (err) {
+    console.error("[handleReceiptDetailsSubmit]", err);
+    await ack({
+      response_action: "errors",
+      errors: { ref_block: `Lookup failed: ${err.message}` },
+    });
+    return;
+  }
+
+  if (!result) {
+    await ack({
+      response_action: "errors",
+      errors: { ref_block: "No matching receipt found. Try a different reference or name/amount." },
+    });
+    return;
+  }
+
+  await ack({
+    response_action: "update",
+    view: buildReceiptDetailsFoundModal({}, result.receipt, result.matchedOrders),
+  });
+}
+
 async function handleConfirmReceiptLink({ ack, body, client }) {
   await ack();
   const viewId = body.view?.id;
@@ -4451,6 +4516,8 @@ module.exports = {
   handleOtpAuthorize,
   handleLinkReceiptBtn,
   handleReceiptLookupSubmit,
+  handleReceiptDetailsCommand,
+  handleReceiptDetailsSubmit,
   handleConfirmReceiptLink,
   handleConfirmManualMatch,
   handleMarkPaymentComplete,

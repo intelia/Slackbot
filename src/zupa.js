@@ -340,6 +340,18 @@ async function lookupReceipt(query, ctx = {}) {
   throw new Error(data?.message || `Receipt lookup failed (HTTP ${status})`);
 }
 
+// Read-only admin lookup — unlike lookupReceipt above (pending-only, feeds the
+// manual-match flow), this finds a receipt regardless of status and, if it's
+// already matched, resolves the order(s) it was matched to.
+// Returns { receipt, matchedOrders } if found, null if not found, throws on API errors.
+async function lookupReceiptDetails(query, ctx = {}) {
+  const branchId = resolveBranchId({ slackUserId: ctx.slackUserId });
+  const { status, data } = await paymentFetch("payment/order/receipt/details", query, branchId);
+  if (status === 200 && data.found) return { receipt: data.receipt, matchedOrders: data.matchedOrders || [] };
+  if (status === 404 || (status === 200 && !data.found)) return null;
+  throw new Error(data?.message || `Receipt details lookup failed (HTTP ${status})`);
+}
+
 // Locks the receipt to an order. Throws with .code === "ALREADY_MATCHED" on 409.
 // ctx: { branch, slackUserId } — used to resolve the X-Branch-Id header.
 async function confirmReceiptMatch(transactionRef, orderNumber, ctx = {}) {
@@ -515,6 +527,7 @@ module.exports = {
   requestOverrideOtp,
   verifyOverrideOtp,
   lookupReceipt,
+  lookupReceiptDetails,
   confirmReceiptMatch,
   confirmManualMatch,
   authorizeOtpOverride,

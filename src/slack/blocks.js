@@ -3217,6 +3217,139 @@ function buildReceiptFoundModal(privateMetadata, receipt) {
   };
 }
 
+// ── Receipt details lookup modal (read-only admin tool) ──────────────────────
+// Unlike buildReceiptLookupModal above (step 1 of linking a receipt to a
+// specific order), this isn't scoped to any order — it's a standalone
+// "is this receipt already used, and for what?" tool.
+
+function buildReceiptDetailsLookupModal(privateMetadata) {
+  return {
+    type: "modal",
+    callback_id: "receipt_details_lookup_submit",
+    private_metadata:
+      typeof privateMetadata === "string"
+        ? privateMetadata
+        : JSON.stringify(privateMetadata),
+    title: { type: "plain_text", text: "Receipt Lookup" },
+    submit: { type: "plain_text", text: "Search" },
+    close: { type: "plain_text", text: "Cancel" },
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: "Enter a transaction reference for an exact match, or search by payer name and amount. Finds the receipt regardless of status, and shows which order it was used for if it's already matched.",
+        },
+      },
+      {
+        type: "input",
+        block_id: "ref_block",
+        optional: true,
+        label: { type: "plain_text", text: "Transaction Reference" },
+        element: {
+          type: "plain_text_input",
+          action_id: "ref_input",
+          placeholder: { type: "plain_text", text: "e.g. SQGOUR..." },
+        },
+      },
+      {
+        type: "input",
+        block_id: "name_block",
+        optional: true,
+        label: { type: "plain_text", text: "Payer Name" },
+        element: { type: "plain_text_input", action_id: "name_input" },
+      },
+      {
+        type: "input",
+        block_id: "amount_block",
+        optional: true,
+        label: { type: "plain_text", text: "Amount" },
+        element: { type: "plain_text_input", action_id: "amount_input" },
+      },
+    ],
+  };
+}
+
+function buildReceiptDetailsFoundModal(privateMetadata, receipt, matchedOrders = []) {
+  const paidAt = receipt.paidAt
+    ? new Date(receipt.paidAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })
+    : "—";
+
+  let orderBlocks;
+  if (matchedOrders.length) {
+    orderBlocks = matchedOrders.flatMap((m) => {
+      if (m.type === "unknown") {
+        return [
+          {
+            type: "section",
+            text: {
+              type: "mrkdwn",
+              text: `⚠️ Matched order \`${m.id}\` could not be found — it may have been deleted.`,
+            },
+          },
+        ];
+      }
+      const label = m.type === "terminal_order" ? "Terminal Order" : "Order";
+      const createdAt = m.createdAt
+        ? new Date(m.createdAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })
+        : "—";
+      return [
+        { type: "divider" },
+        {
+          type: "section",
+          fields: [
+            { type: "mrkdwn", text: `*${label}*\n${m.orderNumber || m.id}` },
+            { type: "mrkdwn", text: `*Total*\n${fmt(m.total)}` },
+            { type: "mrkdwn", text: `*Status*\n${m.status || "—"}` },
+            ...(m.customerName ? [{ type: "mrkdwn", text: `*Customer*\n${m.customerName}` }] : []),
+            { type: "mrkdwn", text: `*Created*\n${createdAt}` },
+          ],
+        },
+      ];
+    });
+  } else if (receipt.status === "matched") {
+    orderBlocks = [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: "⚠️ Marked as matched, but no linked order was found." },
+      },
+    ];
+  } else {
+    orderBlocks = [
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: "Not yet used by any order." },
+      },
+    ];
+  }
+
+  return {
+    type: "modal",
+    callback_id: "receipt_details_found_modal",
+    private_metadata:
+      typeof privateMetadata === "string"
+        ? privateMetadata
+        : JSON.stringify(privateMetadata),
+    title: { type: "plain_text", text: "Receipt Lookup" },
+    close: { type: "plain_text", text: "Close" },
+    blocks: [
+      {
+        type: "section",
+        fields: [
+          { type: "mrkdwn", text: `*Payer*\n${receipt.payerName || "—"}` },
+          { type: "mrkdwn", text: `*Amount*\n${fmt(receipt.amount)}` },
+          { type: "mrkdwn", text: `*Ref*\n\`${receipt.transactionRef}\`` },
+          { type: "mrkdwn", text: `*Status*\n${receipt.status || "—"}` },
+          { type: "mrkdwn", text: `*Allocated*\n${fmt(receipt.allocatedAmount)}` },
+          { type: "mrkdwn", text: `*Remaining*\n${fmt(receipt.remainingAmount)}` },
+          { type: "mrkdwn", text: `*Paid at*\n${paidAt}` },
+        ],
+      },
+      ...orderBlocks,
+    ],
+  };
+}
+
 module.exports = {
   fmt,
   trunc,
@@ -3252,4 +3385,6 @@ module.exports = {
   buildReceiptLookupModal,
   buildManualMatchConfirmModal,
   buildReceiptFoundModal,
+  buildReceiptDetailsLookupModal,
+  buildReceiptDetailsFoundModal,
 };

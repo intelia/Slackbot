@@ -33,6 +33,7 @@ function createApp() {
   app.command("/mark-recharged", subscription.handleMarkRechargedCommand);
   app.command("/subscription-status", subscription.handleSubscriptionStatusCommand);
   app.command("/iou-summary", iou.handleIouSummaryCommand);
+  app.command("/receipt-lookup", handlers.handleReceiptDetailsCommand);
 
   // ── Events ──────────────────────────────────────────────────────────────────
   app.event("app_mention", handlers.handleMentionOrder);
@@ -95,6 +96,7 @@ function createApp() {
   app.action("link_sibling_payment", handlers.handleLinkSiblingPayment);
   app.view("link_sibling_payment_submit", handlers.handleLinkSiblingPaymentSubmit);
   app.view("receipt_lookup_submit", handlers.handleReceiptLookupSubmit);
+  app.view("receipt_details_lookup_submit", handlers.handleReceiptDetailsSubmit);
 
   // Duplicate warning
   app.action("parse_anyway", handlers.handleParseAnyway);
