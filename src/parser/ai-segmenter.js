@@ -136,6 +136,21 @@ const ORDER_SCHEMA = {
   additionalProperties: false,
 };
 
+// The model sometimes nests the order under a wrapper key ("order",
+// "extraction", "order_extraction", ...). Unwrap any single wrapper whose
+// value looks like an order.
+function looksLikeOrder(o) {
+  return o && typeof o === "object" && "customer" in o && "fulfillment" in o && "itemLines" in o;
+}
+
+function unwrapOrder(response) {
+  if (!response || typeof response !== "object" || looksLikeOrder(response)) return response;
+  for (const value of Object.values(response)) {
+    if (looksLikeOrder(value)) return value;
+  }
+  return response;
+}
+
 async function aiSegment(rawMessage) {
   const response = await createStructuredCompletion({
     schemaName: "order_extraction",
@@ -143,7 +158,7 @@ async function aiSegment(rawMessage) {
     systemPrompt: buildSystemPrompt(),
     userMessage: rawMessage,
   });
-  const parsed = response?.order || response;
+  const parsed = unwrapOrder(response);
 
   if (
     !parsed ||

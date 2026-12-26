@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.31.0",
+    notes: [
+      "More orders are now read by the AI instead of the older backup parser, so fewer wrong addresses (e.g. \"Delivery fee\" no longer read as the address \"fee\") and fewer wrong totals on Review Order",
+    ],
+  },
+  {
     version: "1.30.0",
     notes: [
       "New /receipt-lookup command (managers) — look up a payment receipt by transaction reference or payer name/amount, see its status and allocation detail, and if it's already been used, see exactly which order (including terminal/POS orders) it was matched to",
