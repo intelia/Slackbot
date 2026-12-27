@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.31.4",
+    notes: [
+      "/receipt-lookup's results table no longer cuts off long references or names with \"…\" — columns now size to fit the longest value on the page, so the on-screen table and whatever you copy from it are always the same, complete text",
+    ],
+  },
+  {
     version: "1.31.3",
     notes: [
       "/receipt-lookup's results table is now wider (less truncated ref/payer text), includes an Allocated Amount column, and Paid At now shows the time as well as the date",

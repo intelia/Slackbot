@@ -3279,11 +3279,10 @@ function buildReceiptDetailsLookupModal(privateMetadata) {
 // table is guaranteed to render everywhere, so pagination here is done
 // ourselves via Prev/Next buttons + the endpoint's own page/pageSize params.
 const RECEIPT_TABLE_PAGE_SIZE = 20;
-const COL_WIDTHS = { ref: 32, payer: 24, amount: 11, allocated: 11, status: 9, matched: 20, paidAt: 15 };
-
-function _padCell(text, width) {
-  return trunc(String(text ?? "—"), width).padEnd(width);
-}
+// Keep each code-block section comfortably under Slack's 3000-char mrkdwn
+// text limit so a long table never needs truncating a cell to fit — it's
+// chunked across multiple blocks instead.
+const TABLE_CHUNK_MAX_CHARS = 2800;
 
 function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
   const lagosDateTime = (d) =>
@@ -3305,32 +3304,41 @@ function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
     return `${label} ${m.orderNumber || m.id}`;
   };
 
-  const header = [
-    _padCell("Ref", COL_WIDTHS.ref),
-    _padCell("Payer", COL_WIDTHS.payer),
-    _padCell("Amount", COL_WIDTHS.amount),
-    _padCell("Allocated", COL_WIDTHS.allocated),
-    _padCell("Status", COL_WIDTHS.status),
-    _padCell("Matched Order", COL_WIDTHS.matched),
-    _padCell("Paid At", COL_WIDTHS.paidAt),
-  ].join(" ");
+  // Column widths are sized to the actual longest value on this page (never
+  // truncated) so the table always shows — and copies — the complete text.
+  const columns = [
+    { header: "Ref", get: (r) => r.transactionRef || "—" },
+    { header: "Payer", get: (r) => r.payerName || "—" },
+    { header: "Amount", get: (r) => fmt(r.amount) },
+    { header: "Allocated", get: (r) => fmt(r.allocatedAmount) },
+    { header: "Status", get: (r) => r.status || "—" },
+    {
+      header: "Matched Order",
+      get: (r) => (r.matchedOrders?.length ? r.matchedOrders.map(matchedOrderText).join(", ") : "—"),
+    },
+    { header: "Paid At", get: (r) => lagosDateTime(r.paidAt) },
+  ];
 
-  const lines = receipts.map((r) =>
-    [
-      _padCell(r.transactionRef, COL_WIDTHS.ref),
-      _padCell(r.payerName, COL_WIDTHS.payer),
-      _padCell(fmt(r.amount), COL_WIDTHS.amount),
-      _padCell(fmt(r.allocatedAmount), COL_WIDTHS.allocated),
-      _padCell(r.status, COL_WIDTHS.status),
-      _padCell(
-        r.matchedOrders && r.matchedOrders.length
-          ? r.matchedOrders.map(matchedOrderText).join(", ")
-          : "—",
-        COL_WIDTHS.matched,
-      ),
-      _padCell(lagosDateTime(r.paidAt), COL_WIDTHS.paidAt),
-    ].join(" "),
+  const rowValues = receipts.map((r) => columns.map((c) => c.get(r)));
+  const widths = columns.map((c, i) =>
+    Math.max(c.header.length, ...rowValues.map((row) => row[i].length)),
   );
+  const padRow = (cells) => cells.map((c, i) => c.padEnd(widths[i])).join(" ");
+
+  const headerLine = padRow(columns.map((c) => c.header));
+  const lines = rowValues.map(padRow);
+
+  const chunks = [[headerLine]];
+  let chunkLen = headerLine.length;
+  for (const line of lines) {
+    const last = chunks[chunks.length - 1];
+    if (chunkLen + line.length + 1 > TABLE_CHUNK_MAX_CHARS && last.length > 1) {
+      chunks.push([headerLine]);
+      chunkLen = headerLine.length;
+    }
+    chunks[chunks.length - 1].push(line);
+    chunkLen += line.length + 1;
+  }
 
   const searchDesc = [
     query.transactionRef ? `ref \`${query.transactionRef}\`` : null,
@@ -3349,10 +3357,10 @@ function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
         text: `🔎 Receipt search — ${searchDesc || "all"}. Page ${page} of ${pagination.totalPages} (${pagination.total} match${pagination.total === 1 ? "" : "es"} total).`,
       },
     },
-    {
+    ...chunks.map((chunkLines) => ({
       type: "section",
-      text: { type: "mrkdwn", text: "```" + [header, ...lines].join("\n") + "```" },
-    },
+      text: { type: "mrkdwn", text: "```" + chunkLines.join("\n") + "```" },
+    })),
   ];
 
   const navButtons = [];
