@@ -97,6 +97,8 @@ function createApp() {
   app.view("link_sibling_payment_submit", handlers.handleLinkSiblingPaymentSubmit);
   app.view("receipt_lookup_submit", handlers.handleReceiptLookupSubmit);
   app.view("receipt_details_lookup_submit", handlers.handleReceiptDetailsSubmit);
+  app.action("receipt_details_page_prev", handlers.handleReceiptDetailsPage);
+  app.action("receipt_details_page_next", handlers.handleReceiptDetailsPage);
 
   // Duplicate warning
   app.action("parse_anyway", handlers.handleParseAnyway);

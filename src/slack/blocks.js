@@ -3270,44 +3270,56 @@ function buildReceiptDetailsLookupModal(privateMetadata) {
   };
 }
 
-// Renders a search result page as a message (not a modal — Slack's
-// `data_table` block, which gives us real client-side pagination/sorting for
-// free, is only supported on the Messages/Home-tab surfaces, not modals).
+// Renders a search result page as a message (not a modal — ephemeral results
+// can't be shown inside the modal itself). Uses a plain monospace mrkdwn
+// table rather than Block Kit's `data_table` block: that one looked like the
+// right tool (built-in client-side paging/sorting) but Slack rejected it with
+// `invalid_blocks` for this workspace/app, likely a row/character-budget or
+// availability issue we couldn't fully pin down — a hand-formatted text
+// table is guaranteed to render everywhere, so pagination here is done
+// ourselves via Prev/Next buttons + the endpoint's own page/pageSize params.
+const RECEIPT_TABLE_PAGE_SIZE = 20;
+const COL_WIDTHS = { ref: 22, payer: 18, amount: 11, status: 8, matched: 22, paidAt: 11 };
+
+function _padCell(text, width) {
+  return trunc(String(text ?? "—"), width).padEnd(width);
+}
+
 function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
-  const lagos = (d) =>
-    d ? new Date(d).toLocaleString("en-NG", { timeZone: "Africa/Lagos" }) : "—";
+  const lagosDate = (d) =>
+    d ? new Date(d).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos", day: "2-digit", month: "short" }) : "—";
 
   const matchedOrderText = (m) => {
     if (!m) return "—";
-    if (m.type === "unknown") return `⚠️ unresolved (${m.id})`;
+    if (m.type === "unknown") return `⚠️ ${m.id}`;
     const label = m.type === "terminal_order" ? "POS" : "Order";
     return `${label} ${m.orderNumber || m.id}`;
   };
 
-  const rows = [
+  const header = [
+    _padCell("Ref", COL_WIDTHS.ref),
+    _padCell("Payer", COL_WIDTHS.payer),
+    _padCell("Amount", COL_WIDTHS.amount),
+    _padCell("Status", COL_WIDTHS.status),
+    _padCell("Matched Order", COL_WIDTHS.matched),
+    _padCell("Paid At", COL_WIDTHS.paidAt),
+  ].join(" ");
+
+  const lines = receipts.map((r) =>
     [
-      { type: "raw_text", text: "Ref" },
-      { type: "raw_text", text: "Payer" },
-      { type: "raw_text", text: "Amount" },
-      { type: "raw_text", text: "Status" },
-      { type: "raw_text", text: "Matched Order" },
-      { type: "raw_text", text: "Paid At" },
-    ],
-    ...receipts.map((r) => [
-      { type: "raw_text", text: r.transactionRef },
-      { type: "raw_text", text: r.payerName || "—" },
-      { type: "raw_number", value: r.amount, text: fmt(r.amount) },
-      { type: "raw_text", text: r.status || "—" },
-      {
-        type: "raw_text",
-        text:
-          r.matchedOrders && r.matchedOrders.length
-            ? r.matchedOrders.map(matchedOrderText).join(", ")
-            : "—",
-      },
-      { type: "raw_text", text: lagos(r.paidAt) },
-    ]),
-  ];
+      _padCell(r.transactionRef, COL_WIDTHS.ref),
+      _padCell(r.payerName, COL_WIDTHS.payer),
+      _padCell(fmt(r.amount), COL_WIDTHS.amount),
+      _padCell(r.status, COL_WIDTHS.status),
+      _padCell(
+        r.matchedOrders && r.matchedOrders.length
+          ? r.matchedOrders.map(matchedOrderText).join(", ")
+          : "—",
+        COL_WIDTHS.matched,
+      ),
+      _padCell(lagosDate(r.paidAt), COL_WIDTHS.paidAt),
+    ].join(" "),
+  );
 
   const searchDesc = [
     query.transactionRef ? `ref \`${query.transactionRef}\`` : null,
@@ -3317,25 +3329,41 @@ function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
     .filter(Boolean)
     .join(", ");
 
+  const page = pagination.page || 1;
   const blocks = [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `🔎 Receipt search — ${searchDesc || "all"}. Showing ${receipts.length} of ${pagination.total} match${pagination.total === 1 ? "" : "es"}${
-          pagination.total > receipts.length
-            ? " — narrow your search (add a name or amount) to see the rest"
-            : ""
-        }.`,
+        text: `🔎 Receipt search — ${searchDesc || "all"}. Page ${page} of ${pagination.totalPages} (${pagination.total} match${pagination.total === 1 ? "" : "es"} total).`,
       },
     },
     {
-      type: "data_table",
-      caption: `Receipt search results (${receipts.length} of ${pagination.total})`,
-      page_size: 10,
-      rows,
+      type: "section",
+      text: { type: "mrkdwn", text: "```" + [header, ...lines].join("\n") + "```" },
     },
   ];
+
+  const navButtons = [];
+  if (page > 1) {
+    navButtons.push({
+      type: "button",
+      text: { type: "plain_text", text: "◀ Prev" },
+      action_id: "receipt_details_page_prev",
+      value: JSON.stringify({ ...query, page: page - 1 }),
+    });
+  }
+  if (page < pagination.totalPages) {
+    navButtons.push({
+      type: "button",
+      text: { type: "plain_text", text: "Next ▶" },
+      action_id: "receipt_details_page_next",
+      value: JSON.stringify({ ...query, page: page + 1 }),
+    });
+  }
+  if (navButtons.length) {
+    blocks.push({ type: "actions", elements: navButtons });
+  }
 
   return blocks;
 }
@@ -3377,4 +3405,5 @@ module.exports = {
   buildReceiptFoundModal,
   buildReceiptDetailsLookupModal,
   buildReceiptDetailsTableBlocks,
+  RECEIPT_TABLE_PAGE_SIZE,
 };

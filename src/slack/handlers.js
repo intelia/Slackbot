@@ -110,6 +110,7 @@ const {
   buildReceiptFoundModal,
   buildReceiptDetailsLookupModal,
   buildReceiptDetailsTableBlocks,
+  RECEIPT_TABLE_PAGE_SIZE,
 } = require("./blocks");
 
 // ── Ephemeral helper ──────────────────────────────────────────────────────────
@@ -4067,6 +4068,8 @@ async function handleReceiptDetailsSubmit({ ack, body, view, client }) {
   const amountRaw = vals.amount_block?.amount_input?.value?.trim() || null;
   const amount = amountRaw && !Number.isNaN(Number(amountRaw)) ? Number(amountRaw) : null;
 
+  const errorBlockId = transactionRef ? "ref_block" : payerName ? "name_block" : amount !== null ? "amount_block" : "ref_block";
+
   if (!transactionRef && !payerName && amount === null) {
     await ack({
       response_action: "errors",
@@ -4079,17 +4082,19 @@ async function handleReceiptDetailsSubmit({ ack, body, view, client }) {
     ...(transactionRef ? { transactionRef } : {}),
     ...(payerName ? { payerName } : {}),
     ...(amount !== null ? { amount } : {}),
-    pageSize: 200,
   };
 
   let result;
   try {
-    result = await lookupReceiptDetails(query, { slackUserId: body.user.id });
+    result = await lookupReceiptDetails(
+      { ...query, page: 1, pageSize: RECEIPT_TABLE_PAGE_SIZE },
+      { slackUserId: body.user.id },
+    );
   } catch (err) {
-    console.error("[handleReceiptDetailsSubmit]", err);
+    console.error("[handleReceiptDetailsSubmit] lookup error:", err);
     await ack({
       response_action: "errors",
-      errors: { ref_block: `Lookup failed: ${err.message}` },
+      errors: { [errorBlockId]: `Lookup failed: ${err.message}` },
     });
     return;
   }
@@ -4097,7 +4102,7 @@ async function handleReceiptDetailsSubmit({ ack, body, view, client }) {
   if (!result) {
     await ack({
       response_action: "errors",
-      errors: { ref_block: "No matching receipts found. Try different search criteria." },
+      errors: { [errorBlockId]: "No matching receipts found. Try different search criteria." },
     });
     return;
   }
@@ -4105,11 +4110,60 @@ async function handleReceiptDetailsSubmit({ ack, body, view, client }) {
   await ack();
 
   const meta = JSON.parse(view.private_metadata || "{}");
-  await client.chat.postEphemeral({
-    channel: meta.channelId || body.user.id,
-    user: body.user.id,
+  try {
+    await client.chat.postEphemeral({
+      channel: meta.channelId || body.user.id,
+      user: body.user.id,
+      text: `Receipt search — ${result.receipts.length} of ${result.pagination.total} match(es)`,
+      blocks: buildReceiptDetailsTableBlocks(result.receipts, result.pagination, query),
+    });
+  } catch (err) {
+    console.error("[handleReceiptDetailsSubmit] postEphemeral error:", err.data || err.message);
+    await client.chat.postEphemeral({
+      channel: meta.channelId || body.user.id,
+      user: body.user.id,
+      text: `Found ${result.receipts.length} of ${result.pagination.total} match(es), but couldn't render the results table: ${err.message}`,
+    }).catch(() => {});
+  }
+}
+
+// Prev/Next on a receipt search results message — re-queries the requested
+// page and replaces the message in place via response_url (works for
+// ephemeral messages, unlike chat.update).
+async function handleReceiptDetailsPage({ ack, body, respond }) {
+  await ack();
+
+  let query;
+  try {
+    query = JSON.parse(body.actions[0].value);
+  } catch (err) {
+    console.error("[handleReceiptDetailsPage] bad button value:", err);
+    return;
+  }
+
+  const { page, ...searchFields } = query;
+
+  let result;
+  try {
+    result = await lookupReceiptDetails(
+      { ...searchFields, page, pageSize: RECEIPT_TABLE_PAGE_SIZE },
+      { slackUserId: body.user.id },
+    );
+  } catch (err) {
+    console.error("[handleReceiptDetailsPage] lookup error:", err);
+    await respond({ replace_original: true, text: `Lookup failed: ${err.message}` });
+    return;
+  }
+
+  if (!result) {
+    await respond({ replace_original: true, text: "No matching receipts found for this page." });
+    return;
+  }
+
+  await respond({
+    replace_original: true,
     text: `Receipt search — ${result.receipts.length} of ${result.pagination.total} match(es)`,
-    blocks: buildReceiptDetailsTableBlocks(result.receipts, result.pagination, { transactionRef, payerName, amount }),
+    blocks: buildReceiptDetailsTableBlocks(result.receipts, result.pagination, searchFields),
   });
 }
 
@@ -4528,6 +4582,7 @@ module.exports = {
   handleReceiptLookupSubmit,
   handleReceiptDetailsCommand,
   handleReceiptDetailsSubmit,
+  handleReceiptDetailsPage,
   handleConfirmReceiptLink,
   handleConfirmManualMatch,
   handleMarkPaymentComplete,
