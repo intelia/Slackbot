@@ -109,7 +109,7 @@ const {
   buildManualMatchConfirmModal,
   buildReceiptFoundModal,
   buildReceiptDetailsLookupModal,
-  buildReceiptDetailsFoundModal,
+  buildReceiptDetailsTableBlocks,
 } = require("./blocks");
 
 // ── Ephemeral helper ──────────────────────────────────────────────────────────
@@ -4056,26 +4056,31 @@ async function handleReceiptDetailsCommand({ command, ack, respond, client }) {
 
   await client.views.open({
     trigger_id: command.trigger_id,
-    view: buildReceiptDetailsLookupModal({}),
+    view: buildReceiptDetailsLookupModal({ channelId: command.channel_id }),
   });
 }
 
-async function handleReceiptDetailsSubmit({ ack, body, view }) {
+async function handleReceiptDetailsSubmit({ ack, body, view, client }) {
   const vals = view.state.values;
   const transactionRef = vals.ref_block?.ref_input?.value?.trim() || null;
   const payerName = vals.name_block?.name_input?.value?.trim() || null;
   const amountRaw = vals.amount_block?.amount_input?.value?.trim() || null;
   const amount = amountRaw && !Number.isNaN(Number(amountRaw)) ? Number(amountRaw) : null;
 
-  if (!transactionRef && (!payerName || amount === null)) {
+  if (!transactionRef && !payerName && amount === null) {
     await ack({
       response_action: "errors",
-      errors: { ref_block: "Enter a transaction reference, or both payer name and amount to search." },
+      errors: { ref_block: "Enter at least one of: transaction reference, payer name, amount." },
     });
     return;
   }
 
-  const query = transactionRef ? { transactionRef } : { payerName, amount };
+  const query = {
+    ...(transactionRef ? { transactionRef } : {}),
+    ...(payerName ? { payerName } : {}),
+    ...(amount !== null ? { amount } : {}),
+    pageSize: 200,
+  };
 
   let result;
   try {
@@ -4092,14 +4097,19 @@ async function handleReceiptDetailsSubmit({ ack, body, view }) {
   if (!result) {
     await ack({
       response_action: "errors",
-      errors: { ref_block: "No matching receipt found. Try a different reference or name/amount." },
+      errors: { ref_block: "No matching receipts found. Try different search criteria." },
     });
     return;
   }
 
-  await ack({
-    response_action: "update",
-    view: buildReceiptDetailsFoundModal({}, result.receipt, result.matchedOrders),
+  await ack();
+
+  const meta = JSON.parse(view.private_metadata || "{}");
+  await client.chat.postEphemeral({
+    channel: meta.channelId || body.user.id,
+    user: body.user.id,
+    text: `Receipt search — ${result.receipts.length} of ${result.pagination.total} match(es)`,
+    blocks: buildReceiptDetailsTableBlocks(result.receipts, result.pagination, { transactionRef, payerName, amount }),
   });
 }
 

@@ -3238,7 +3238,7 @@ function buildReceiptDetailsLookupModal(privateMetadata) {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: "Enter a transaction reference for an exact match, or search by payer name and amount. Finds the receipt regardless of status, and shows which order it was used for if it's already matched.",
+          text: "Enter any one (or more) of the fields below. Finds receipts regardless of status, and shows which order each was used for if already matched.",
         },
       },
       {
@@ -3270,84 +3270,74 @@ function buildReceiptDetailsLookupModal(privateMetadata) {
   };
 }
 
-function buildReceiptDetailsFoundModal(privateMetadata, receipt, matchedOrders = []) {
-  const paidAt = receipt.paidAt
-    ? new Date(receipt.paidAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })
-    : "—";
+// Renders a search result page as a message (not a modal — Slack's
+// `data_table` block, which gives us real client-side pagination/sorting for
+// free, is only supported on the Messages/Home-tab surfaces, not modals).
+function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
+  const lagos = (d) =>
+    d ? new Date(d).toLocaleString("en-NG", { timeZone: "Africa/Lagos" }) : "—";
 
-  let orderBlocks;
-  if (matchedOrders.length) {
-    orderBlocks = matchedOrders.flatMap((m) => {
-      if (m.type === "unknown") {
-        return [
-          {
-            type: "section",
-            text: {
-              type: "mrkdwn",
-              text: `⚠️ Matched order \`${m.id}\` could not be found — it may have been deleted.`,
-            },
-          },
-        ];
-      }
-      const label = m.type === "terminal_order" ? "Terminal Order" : "Order";
-      const createdAt = m.createdAt
-        ? new Date(m.createdAt).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })
-        : "—";
-      return [
-        { type: "divider" },
-        {
-          type: "section",
-          fields: [
-            { type: "mrkdwn", text: `*${label}*\n${m.orderNumber || m.id}` },
-            { type: "mrkdwn", text: `*Total*\n${fmt(m.total)}` },
-            { type: "mrkdwn", text: `*Status*\n${m.status || "—"}` },
-            ...(m.customerName ? [{ type: "mrkdwn", text: `*Customer*\n${m.customerName}` }] : []),
-            { type: "mrkdwn", text: `*Created*\n${createdAt}` },
-          ],
-        },
-      ];
-    });
-  } else if (receipt.status === "matched") {
-    orderBlocks = [
-      {
-        type: "section",
-        text: { type: "mrkdwn", text: "⚠️ Marked as matched, but no linked order was found." },
-      },
-    ];
-  } else {
-    orderBlocks = [
-      {
-        type: "section",
-        text: { type: "mrkdwn", text: "Not yet used by any order." },
-      },
-    ];
-  }
-
-  return {
-    type: "modal",
-    callback_id: "receipt_details_found_modal",
-    private_metadata:
-      typeof privateMetadata === "string"
-        ? privateMetadata
-        : JSON.stringify(privateMetadata),
-    title: { type: "plain_text", text: "Receipt Lookup" },
-    close: { type: "plain_text", text: "Close" },
-    blocks: [
-      {
-        type: "section",
-        fields: [
-          { type: "mrkdwn", text: `*Payer*\n${receipt.payerName || "—"}` },
-          { type: "mrkdwn", text: `*Amount*\n${fmt(receipt.amount)}` },
-          { type: "mrkdwn", text: `*Ref*\n\`${receipt.transactionRef}\`` },
-          { type: "mrkdwn", text: `*Status*\n${receipt.status || "—"}` },
-          { type: "mrkdwn", text: `*Allocated*\n${fmt(receipt.allocatedAmount)}` },
-          { type: "mrkdwn", text: `*Remaining*\n${fmt(receipt.remainingAmount)}` },
-          { type: "mrkdwn", text: `*Paid at*\n${paidAt}` },
-        ],
-      },
-      ...orderBlocks,
-    ],
+  const matchedOrderText = (m) => {
+    if (!m) return "—";
+    if (m.type === "unknown") return `⚠️ unresolved (${m.id})`;
+    const label = m.type === "terminal_order" ? "POS" : "Order";
+    return `${label} ${m.orderNumber || m.id}`;
   };
+
+  const rows = [
+    [
+      { type: "raw_text", text: "Ref" },
+      { type: "raw_text", text: "Payer" },
+      { type: "raw_text", text: "Amount" },
+      { type: "raw_text", text: "Status" },
+      { type: "raw_text", text: "Matched Order" },
+      { type: "raw_text", text: "Paid At" },
+    ],
+    ...receipts.map((r) => [
+      { type: "raw_text", text: r.transactionRef },
+      { type: "raw_text", text: r.payerName || "—" },
+      { type: "raw_number", value: r.amount, text: fmt(r.amount) },
+      { type: "raw_text", text: r.status || "—" },
+      {
+        type: "raw_text",
+        text:
+          r.matchedOrders && r.matchedOrders.length
+            ? r.matchedOrders.map(matchedOrderText).join(", ")
+            : "—",
+      },
+      { type: "raw_text", text: lagos(r.paidAt) },
+    ]),
+  ];
+
+  const searchDesc = [
+    query.transactionRef ? `ref \`${query.transactionRef}\`` : null,
+    query.payerName ? `name "${query.payerName}"` : null,
+    query.amount != null ? `amount ${fmt(query.amount)}` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const blocks = [
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `🔎 Receipt search — ${searchDesc || "all"}. Showing ${receipts.length} of ${pagination.total} match${pagination.total === 1 ? "" : "es"}${
+          pagination.total > receipts.length
+            ? " — narrow your search (add a name or amount) to see the rest"
+            : ""
+        }.`,
+      },
+    },
+    {
+      type: "data_table",
+      caption: `Receipt search results (${receipts.length} of ${pagination.total})`,
+      page_size: 10,
+      rows,
+    },
+  ];
+
+  return blocks;
 }
 
 module.exports = {
@@ -3386,5 +3376,5 @@ module.exports = {
   buildManualMatchConfirmModal,
   buildReceiptFoundModal,
   buildReceiptDetailsLookupModal,
-  buildReceiptDetailsFoundModal,
+  buildReceiptDetailsTableBlocks,
 };

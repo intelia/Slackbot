@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.30.1",
+    notes: [
+      "/receipt-lookup now accepts any one of reference, payer name, or amount on its own (previously name and amount had to be given together) and shows every match as a single scrollable, sortable table instead of one receipt at a time",
+    ],
+  },
+  {
     version: "1.30.0",
     notes: [
       "New /receipt-lookup command (managers) — look up a payment receipt by transaction reference or payer name/amount, see its status and allocation detail, and if it's already been used, see exactly which order (including terminal/POS orders) it was matched to",
