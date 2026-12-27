@@ -4,6 +4,12 @@
 // version must be a semver string; notes is an array of short bullet strings.
 const CHANGELOG = [
   {
+    version: "1.31.3",
+    notes: [
+      "/receipt-lookup's results table is now wider (less truncated ref/payer text), includes an Allocated Amount column, and Paid At now shows the time as well as the date",
+    ],
+  },
+  {
     version: "1.31.2",
     notes: [
       "Fixed /receipt-lookup results silently failing to post — now shows a plain table (20 rows at a time) with Prev/Next buttons instead of the table format Slack was rejecting",

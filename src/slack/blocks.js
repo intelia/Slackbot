@@ -3279,15 +3279,24 @@ function buildReceiptDetailsLookupModal(privateMetadata) {
 // table is guaranteed to render everywhere, so pagination here is done
 // ourselves via Prev/Next buttons + the endpoint's own page/pageSize params.
 const RECEIPT_TABLE_PAGE_SIZE = 20;
-const COL_WIDTHS = { ref: 22, payer: 18, amount: 11, status: 8, matched: 22, paidAt: 11 };
+const COL_WIDTHS = { ref: 32, payer: 24, amount: 11, allocated: 11, status: 9, matched: 20, paidAt: 15 };
 
 function _padCell(text, width) {
   return trunc(String(text ?? "—"), width).padEnd(width);
 }
 
 function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
-  const lagosDate = (d) =>
-    d ? new Date(d).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos", day: "2-digit", month: "short" }) : "—";
+  const lagosDateTime = (d) =>
+    d
+      ? new Date(d).toLocaleString("en-NG", {
+          timeZone: "Africa/Lagos",
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        })
+      : "—";
 
   const matchedOrderText = (m) => {
     if (!m) return "—";
@@ -3300,6 +3309,7 @@ function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
     _padCell("Ref", COL_WIDTHS.ref),
     _padCell("Payer", COL_WIDTHS.payer),
     _padCell("Amount", COL_WIDTHS.amount),
+    _padCell("Allocated", COL_WIDTHS.allocated),
     _padCell("Status", COL_WIDTHS.status),
     _padCell("Matched Order", COL_WIDTHS.matched),
     _padCell("Paid At", COL_WIDTHS.paidAt),
@@ -3310,6 +3320,7 @@ function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
       _padCell(r.transactionRef, COL_WIDTHS.ref),
       _padCell(r.payerName, COL_WIDTHS.payer),
       _padCell(fmt(r.amount), COL_WIDTHS.amount),
+      _padCell(fmt(r.allocatedAmount), COL_WIDTHS.allocated),
       _padCell(r.status, COL_WIDTHS.status),
       _padCell(
         r.matchedOrders && r.matchedOrders.length
@@ -3317,7 +3328,7 @@ function buildReceiptDetailsTableBlocks(receipts, pagination, query = {}) {
           : "—",
         COL_WIDTHS.matched,
       ),
-      _padCell(lagosDate(r.paidAt), COL_WIDTHS.paidAt),
+      _padCell(lagosDateTime(r.paidAt), COL_WIDTHS.paidAt),
     ].join(" "),
   );
 
